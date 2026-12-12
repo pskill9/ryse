@@ -9,9 +9,9 @@ window.ALLIANCE_CONFIG = {
   server: "2254",
   game: "Last War: Survival",
 
-  // Populated after deploying apps-script/Code.gs as a Web App on anubisconsultants.
-  // Can also be overridden per-browser via ?api=<URL> or ?setup.
-  apiUrl: "",
+  // Deployed Google Apps Script Web App on anubisconsultants@gmail.com
+  // Bound to spreadsheet 17wsaqQ9XOtc0tjGPsNRmKwSsSvZnp-EvEjkJ1wFUmgU
+  apiUrl: "https://script.google.com/macros/s/AKfycbzEJdDlRVi20R3T9WgKVfWbiEIXq7PIYDE9qFkoKF5GiPaZtGKMwzr6hAdIIM2DUzsi6g/exec",
 
   spreadsheetUrl: "https://docs.google.com/spreadsheets/d/17wsaqQ9XOtc0tjGPsNRmKwSsSvZnp-EvEjkJ1wFUmgU/edit?gid=0#gid=0",
   icon: "assets/crest.png",
