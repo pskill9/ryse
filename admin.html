@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>[RYsE] Admin Console · Server 2254</title>
+<link rel="icon" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-crest-sm" src="assets/crest.png" alt="RYsE crest">
+    <span class="brand-mark">[RYsE]</span>
+    <span class="brand-sub">Admin Console · S2254</span>
+  </div>
+  <div class="topbar-right">
+    <span class="data-pill" id="dataPill">LOCKED</span>
+    <button type="button" class="refresh-btn hidden" id="lockBtn" title="Lock admin session" aria-label="Lock">🔒</button>
+    <a class="refresh-btn" href="index.html" title="Back to Public HQ" aria-label="Public HQ">←</a>
+  </div>
+</header>
+
+<nav class="nav-bar hidden" id="adminNav" role="tablist">
+  <button class="nav-tab active" data-atab="alerts">Alerts &amp; Shoutouts</button>
+  <button class="nav-tab" data-atab="push">Push Subscribers</button>
+  <button class="nav-tab" data-atab="ocr">Phone OCR Import</button>
+  <button class="nav-tab" data-atab="roster">Roster &amp; Mass Edit</button>
+  <button class="nav-tab" data-atab="trains">Trains &amp; Hive</button>
+  <button class="nav-tab" data-atab="gov">Governance &amp; Logs</button>
+</nav>
+
+<div class="banner banner-error hidden" id="errorBanner"></div>
+
+<main id="app">
+
+  <!-- LOCK SCREEN -->
+  <section class="section" id="lockSection" style="max-width:480px;margin:40px auto;">
+    <div class="section-head"><h2 class="section-title">R4 / R5 Admin Unlock</h2></div>
+    <div class="panel">
+      <p class="hint" style="margin-top:0;margin-bottom:14px;">
+        Enter the alliance admin password (verified server-side in Apps Script). Use 🔒 up top to lock again.
+      </p>
+      <label class="field">
+        <span>Admin Password</span>
+        <input type="password" id="pwInput" autocomplete="current-password" spellcheck="false" placeholder="Enter ADMIN_SECRET…">
+      </label>
+      <label class="field">
+        <span>Your Name <em>(optional, for audit log &amp; shoutouts)</em></span>
+        <input type="text" id="adminWhoInput" placeholder="e.g. R5 / Anubis">
+      </label>
+      <p class="status-msg" id="lockStatus"></p>
+      <div class="picker-row">
+        <button type="button" class="btn-primary" id="unlockBtn">Unlock Console</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ADMIN CONTENT (hidden until unlocked) -->
+  <div id="adminWorkspace" class="hidden">
+
+    <!-- ============ TAB 1: ALERTS & SHOUTOUTS ============ -->
+    <div class="atab-view" id="aview-alerts">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head"><h2 class="section-title">Quick Alerts (2-Tap Safety)</h2></div>
+        <div class="panel">
+          <div class="alert-panel" id="alertPanel"></div>
+          <div class="quick-say" id="quickSay">
+            <input type="text" id="quickSayInput" placeholder="Say something to the whole alliance…" maxlength="300">
+            <button type="button" class="btn-primary" id="quickSayBtn">Announce &amp; Push</button>
+          </div>
+          <p class="status-msg" id="alertStatus"></p>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">Shoutout &amp; Targeted Push Composer</h2>
+          <div class="seg-tabs" id="typeTabs"></div>
+        </div>
+        <div class="panel">
+          <div class="admin-row">
+            <label class="field">
+              <span>Template</span>
+              <select id="templateSelect"></select>
+            </label>
+            <label class="field" id="badgeField">
+              <span>Badge <em>(optional)</em></span>
+              <select id="badgeSelect"></select>
+            </label>
+          </div>
+
+          <div class="field" id="commanderField">
+            <span>Commanders</span>
+            <div class="chips" id="commanderChips"></div>
+            <div class="picker-row" style="margin-bottom:6px;">
+              <input type="search" id="commanderInput" placeholder="Filter roster or type name…" style="flex:1;">
+              <button type="button" class="btn-ghost" id="commanderAdd">Add</button>
+            </div>
+            <div class="roster-grid" id="rosterGrid"></div>
+          </div>
+
+          <label class="field">
+            <span>Message</span>
+            <textarea id="messageInput" rows="3" placeholder="What should the alliance see?"></textarea>
+          </label>
+
+          <div class="admin-row">
+            <label class="field">
+              <span>Show For</span>
+              <select id="durationSelect">
+                <option value="6">6 hours</option>
+                <option value="24" selected>24 hours</option>
+                <option value="72">3 days</option>
+                <option value="168">1 week</option>
+                <option value="0">Until removed</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Posted By</span>
+              <input type="text" id="authorInput" placeholder="Your name">
+            </label>
+          </div>
+
+          <label class="notify-row">
+            <input type="checkbox" id="notifyCheck">
+            <span>
+              <strong>Also send push notification</strong>
+              <span class="muted" id="notifyCount"></span>
+            </span>
+          </label>
+
+          <div class="admin-row hidden" id="pushTargetBox">
+            <label class="field">
+              <span>Push Audience</span>
+              <select id="pushTargetType">
+                <option value="all">All Subscribed Members</option>
+                <option value="rank">Specific Rank (e.g. R4/R5)</option>
+                <option value="commanders">Selected Commanders Above</option>
+              </select>
+            </label>
+            <label class="field hidden" id="pushRankField">
+              <span>Target Rank(s)</span>
+              <select id="pushTargetRank">
+                <option value="R5,R4">R5 &amp; R4 Leadership</option>
+                <option value="R4">R4 Only</option>
+                <option value="R3">R3 Only</option>
+                <option value="R2">R2 Only</option>
+                <option value="R1">R1 Only</option>
+              </select>
+            </label>
+          </div>
+
+          <p class="status-msg" id="postStatus"></p>
+          <div class="picker-row">
+            <button type="button" class="btn-primary" id="postBtn">Post Callout</button>
+            <button type="button" class="btn-ghost" id="clearBtn">Clear</button>
+            <button type="button" class="btn-ghost hidden" id="retryNotifyBtn">Retry Push</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">Currently Showing on Public HQ</h2>
+          <button type="button" class="btn-ghost btn-sm" id="reloadCalloutsBtn">Reload</button>
+        </div>
+        <div class="panel">
+          <div class="callout-list" id="activeCalloutsList"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ TAB 2: PUSH SUBSCRIBERS (USERNAME CONTROL) ============ -->
+    <div class="atab-view hidden" id="aview-push">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Push Subscribers (Username Associations)</h2>
+          <div class="head-controls">
+            <input type="search" id="pushSubSearch" placeholder="Search username or device…">
+            <button type="button" class="btn-danger btn-sm" id="pruneFormerBtn">Prune Former Members</button>
+            <button type="button" class="btn-ghost btn-sm" id="reloadSubsBtn">Reload</button>
+          </div>
+        </div>
+        <div class="stat-row" id="pushSubStats"></div>
+        <p class="status-msg" id="pushSubStatus"></p>
+        <div class="panel table-wrap">
+          <table class="data-table" id="pushSubTable">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Rank / Status</th>
+                <th>Device</th>
+                <th>Last Seen</th>
+                <th>Delivery</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">
+          <strong>Unlink</strong> clears the commander username &amp; pauses notifications until they re-link.
+          <strong>Delete</strong> permanently removes the device from Google Sheets.
+          <strong>Ping</strong> sends a direct push notification to just that commander.
+        </p>
+      </section>
+    </div>
+
+    <!-- ============ TAB 3: PHONE OCR SMART PASTE & IMPORT ============ -->
+    <div class="atab-view hidden" id="aview-ocr">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Phone OCR Smart Paste &amp; Bulk Import</h2>
+        </div>
+        <div class="panel">
+          <p class="hint" style="margin-top:0;margin-bottom:12px;">
+            Take a screenshot in <strong>Last War</strong> → copy text with <strong>iOS Live Text</strong> or <strong>Android Google Lens</strong> (or paste CSV / JSON) → parse &amp; fuzzy-match against RYsE's roster → save straight to Google Sheets.
+          </p>
+          <div class="admin-row">
+            <label class="field">
+              <span>Data Category</span>
+              <select id="ocrCategory">
+                <option value="members">Members &amp; Power</option>
+                <option value="kills">Kill Scores</option>
+                <option value="thp">Total Hero Power (THP)</option>
+                <option value="vs">VS Scores (Daily)</option>
+                <option value="donations">Alliance Tech Donations</option>
+                <option value="exercise">Marshall's Guard (Exercise)</option>
+                <option value="zombie_siege">Zombie Siege</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Recorded Date</span>
+              <input type="date" id="ocrDate">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Paste Phone OCR Text, CSV, or JSON</span>
+            <textarea id="ocrInput" rows="7" placeholder="Examples:&#10;Brattus R3 151.7M&#10;Salvotheless, 15929625&#10;Capt Addy  3400&#10;...or raw copied lines directly from iPhone Live Text / Android Lens"></textarea>
+          </label>
+
+          <div class="picker-row">
+            <button type="button" class="btn-primary" id="ocrParseBtn">Parse &amp; Fuzzy-Match</button>
+            <button type="button" class="btn-ghost" id="ocrClearBtn">Clear</button>
+          </div>
+          <p class="status-msg" id="ocrStatus"></p>
+        </div>
+
+        <div class="panel hidden" id="ocrPreviewPanel" style="margin-top:14px;">
+          <div class="panel-head">
+            <h3 id="ocrPreviewTitle">Preview Extracted Rows</h3>
+            <button type="button" class="btn-primary" id="ocrSaveBtn">Save to Google Sheets</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="ocrPreviewTable">
+              <thead>
+                <tr>
+                  <th>Raw Text</th>
+                  <th>Matched Commander</th>
+                  <th>Rank</th>
+                  <th class="num">Value / Score</th>
+                  <th>Include</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ TAB 4: ROSTER & MASS EDIT ============ -->
+    <div class="atab-view hidden" id="aview-roster">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Roster Management &amp; Mass Edit</h2>
+          <div class="head-controls">
+            <input type="search" id="adminRosterSearch" placeholder="Search member…">
+            <button type="button" class="btn-primary btn-sm" id="saveMassEditBtn">Save Modified Rows</button>
+            <button type="button" class="btn-ghost btn-sm" id="exportCsvBtn">Export CSV</button>
+          </div>
+        </div>
+
+        <!-- Add Member -->
+        <div class="panel" style="margin-bottom:14px;">
+          <h3 class="panel-label">Add New Member</h3>
+          <div class="admin-row">
+            <label class="field"><span>Name</span><input type="text" id="newMemName" placeholder="Commander name"></label>
+            <label class="field"><span>Rank</span>
+              <select id="newMemRank"><option>R1</option><option>R2</option><option selected>R3</option><option>R4</option><option>R5</option></select>
+            </label>
+            <label class="field"><span>Power</span><input type="text" id="newMemPower" placeholder="e.g. 120.5M"></label>
+            <label class="field"><span>Status</span>
+              <select id="newMemStatus"><option value="active">active</option><option value="former">former</option></select>
+            </label>
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="addMemberBtn">+ Add Member</button>
+          <span class="status-msg" id="rosterStatus" style="margin-left:10px;"></span>
+        </div>
+
+        <div class="panel table-wrap">
+          <table class="data-table" id="massEditTable">
+            <thead>
+              <tr>
+                <th>Commander</th>
+                <th>Rank</th>
+                <th>Status</th>
+                <th>Power</th>
+                <th>THP</th>
+                <th>Kills</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="grid-2" style="margin-top:16px;">
+        <section class="panel">
+          <div class="panel-head"><h3>Unmatched Names Queue</h3></div>
+          <div id="unmatchedList"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h3>Waiting List</h3></div>
+          <div class="admin-row" style="margin-bottom:8px;">
+            <input type="text" id="wlName" placeholder="Applicant name">
+            <input type="text" id="wlPower" placeholder="Power (e.g. 90M)">
+            <input type="text" id="wlNotes" placeholder="Notes / Server">
+            <button type="button" class="btn-primary btn-sm" id="wlAddBtn">+ Add</button>
+          </div>
+          <div id="waitingListBox"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ============ TAB 5: TRAINS & HIVE MAP ============ -->
+    <div class="atab-view hidden" id="aview-trains">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Train Schedule Builder</h2>
+          <div class="head-controls">
+            <button type="button" class="btn-primary btn-sm" id="autoGenTrainsBtn">⚡ Auto-Generate Next Week</button>
+            <button type="button" class="btn-ghost btn-sm" id="copyTrainTextBtn">📋 Copy Shareable Text</button>
+          </div>
+        </div>
+        <div class="panel" style="margin-bottom:14px;">
+          <h3 class="panel-label">Schedule a Train</h3>
+          <div class="admin-row">
+            <label class="field"><span>Date</span><input type="date" id="trDate"></label>
+            <label class="field"><span>Time</span><input type="text" id="trTime" value="20:00"></label>
+            <label class="field"><span>Train Name</span><input type="text" id="trName" placeholder="e.g. RYsE Express"></label>
+            <label class="field"><span>Conductor</span><input type="text" id="trConductor" list="adminMemberList"></label>
+            <label class="field"><span>VIP</span><input type="text" id="trVip" list="adminMemberList"></label>
+          </div>
+          <datalist id="adminMemberList"></datalist>
+          <div class="picker-row">
+            <button type="button" class="btn-primary btn-sm" id="saveTrainBtn">Save Train</button>
+            <button type="button" class="btn-alert btn-sm" id="notifyTrainBtn">Save &amp; Push Conductor + VIP</button>
+          </div>
+          <p class="status-msg" id="trainStatus"></p>
+        </div>
+        <div class="train-grid" id="adminTrainGrid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">Hive Map Editor</h2>
+          <div class="head-controls">
+            <select id="adminHiveSelect"></select>
+            <input type="text" id="hiveBrushLabel" placeholder="Tile label (e.g. R5)">
+            <input type="color" id="hiveBrushColor" value="#2563eb" title="Tile color" style="height:36px;width:44px;padding:2px;">
+            <button type="button" class="btn-primary btn-sm" id="saveHiveBtn">Save Hive Map</button>
+          </div>
+        </div>
+        <div class="panel">
+          <p class="hint" style="margin-top:0;margin-bottom:8px;">Click any tile to paint with the chosen label &amp; color (Shift-click to clear).</p>
+          <p class="status-msg" id="hiveStatus"></p>
+          <div class="hive-wrap" id="adminHiveWrap"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ TAB 6: GOVERNANCE & AUDIT LOGS ============ -->
+    <div class="atab-view hidden" id="aview-gov">
+      <div class="grid-2">
+        <section class="panel">
+          <h3 class="panel-label">Violations (Admin Private)</h3>
+          <div class="admin-row">
+            <input type="text" id="vioMember" list="adminMemberList" placeholder="Commander">
+            <select id="vioType"></select>
+          </div>
+          <div class="picker-row" style="margin:8px 0;">
+            <input type="text" id="vioNotes" placeholder="Notes…" style="flex:1;">
+            <button type="button" class="btn-danger btn-sm" id="vioAddBtn">Log Violation</button>
+          </div>
+          <div id="vioList"></div>
+        </section>
+
+        <section class="panel">
+          <h3 class="panel-label">Excused Records (Vacation / Exempt)</h3>
+          <div class="admin-row">
+            <input type="text" id="excMember" list="adminMemberList" placeholder="Commander">
+            <select id="excType"><option value="vs">vs</option><option value="donations">donations</option><option value="all">all</option></select>
+          </div>
+          <div class="admin-row" style="margin-top:8px;">
+            <input type="date" id="excStart">
+            <input type="date" id="excEnd">
+            <input type="text" id="excReason" placeholder="Reason">
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="excAddBtn" style="margin:8px 0;">Add Excused</button>
+          <div id="excList"></div>
+        </section>
+      </div>
+
+      <div class="grid-2" style="margin-top:16px;">
+        <section class="panel">
+          <h3 class="panel-label">Hall of Fame</h3>
+          <div class="admin-row">
+            <input type="text" id="hofCommander" list="adminMemberList" placeholder="Commander">
+            <input type="text" id="hofEvent" placeholder="Event (e.g. Top VS)">
+            <input type="text" id="hofWeek" placeholder="Week (e.g. 2026-12-07)">
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="hofAddBtn" style="margin:8px 0;">Add Winner</button>
+          <div id="adminHofList"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Admin Audit Log (Latest 40)</h3>
+            <button type="button" class="btn-ghost btn-sm" id="reloadLogBtn">Reload</button>
+          </div>
+          <div class="table-wrap" style="max-height:320px;overflow-y:auto;">
+            <table class="data-table" id="adminLogTable">
+              <thead><tr><th>Time</th><th>Event</th><th>Result</th><th>Detail</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<footer class="footer">
+  <div><span class="brand-mark small">[RYsE]</span> <span>Admin Console · Server 2254</span></div>
+  <div><a href="index.html" style="color:var(--cyan);text-decoration:none;">← Return to Public HQ</a></div>
+</footer>
+
+<script src="config.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

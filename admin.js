@@ -1,0 +1,1331 @@
+/* =============================================================
+   [RYsE] Rise of Dominion (Server 2254) — Admin Console Logic
+   ============================================================= */
+(() => {
+  const CFG = window.ALLIANCE_CONFIG || {};
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  const API_STORAGE_KEY = "ryse_api_url";
+  const SECRET_KEY = "ryse_admin_secret";
+  const WHO_KEY = "ryse_admin_who";
+
+  const state = {
+    secret: localStorage.getItem(SECRET_KEY) || "",
+    who: localStorage.getItem(WHO_KEY) || "",
+    atab: "alerts",
+    alliance: {},
+    members: [],
+    shoutouts: [],
+    hallOfFame: [],
+    excused: [],
+    latestSummary: {},
+    subs: [], // all rows (including disabled) for Push Subscribers tab
+    calloutType: "announcement",
+    selectedCommanders: [],
+    lastPendingPush: null,
+    ocrRows: [],
+    dirtyMembers: new Map(), // memberId -> partial update obj
+    trains: [],
+    hiveMaps: [],
+    activeHiveMap: null,
+    activeHiveTiles: [],
+  };
+
+  let pushCrypto = null;
+  async function getPushCrypto() {
+    if (!pushCrypto) pushCrypto = await import("./push/crypto.js");
+    return pushCrypto;
+  }
+
+  // ---------------- HELPERS ----------------
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function normalizeKey(s) {
+    return String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  function dateOnly(s) {
+    const m = String(s || "").match(/(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : String(s || "").slice(0, 10);
+  }
+
+  function todayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function parseCompact(val) {
+    const s = String(val || "").trim().replace(/,/g, "").toUpperCase();
+    const m = s.match(/^([0-9]*\.?[0-9]+)\s*([KMB])?$/);
+    if (!m) return Number(s) || 0;
+    const n = parseFloat(m[1]);
+    if (m[2] === "B") return Math.round(n * 1e9);
+    if (m[2] === "M") return Math.round(n * 1e6);
+    if (m[2] === "K") return Math.round(n * 1e3);
+    return Math.round(n);
+  }
+
+  function getApiUrl() {
+    const q = new URLSearchParams(location.search);
+    if (q.get("api")) {
+      const u = q.get("api").trim();
+      localStorage.setItem(API_STORAGE_KEY, u);
+      return u;
+    }
+    return (localStorage.getItem(API_STORAGE_KEY) || CFG.apiUrl || "").trim();
+  }
+
+  function setStatus(sel, msg, cls = "") {
+    const el = $(sel);
+    if (!el) return;
+    el.className = "status-msg " + cls;
+    el.textContent = msg;
+  }
+
+  async function apiGet(params) {
+    const base = getApiUrl();
+    if (!base) throw new Error("API URL not configured");
+    const u = new URL(base, location.href);
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+    });
+    const res = await fetch(u.toString(), { redirect: "follow" });
+    return res.json();
+  }
+
+  async function apiPost(body, retries = 2) {
+    const base = getApiUrl();
+    if (!base) throw new Error("API URL not configured");
+    let lastErr;
+    for (let i = 0; i < retries; i++) {
+      try {
+        const res = await fetch(base, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(body),
+          redirect: "follow",
+        });
+        return await res.json();
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("Network request failed");
+  }
+
+  function levenshtein(a, b) {
+    const m = a.length, n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    const dp = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const tmp = dp[j];
+        dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+        prev = tmp;
+      }
+    }
+    return dp[n];
+  }
+
+  function fuzzyMatchMember(rawName) {
+    const key = normalizeKey(rawName);
+    if (!key) return null;
+    const active = state.members.filter((m) => String(m.status).toLowerCase() === "active");
+    const pool = active.length ? active : state.members;
+
+    // 1. Exact current_name
+    let hit = pool.find((m) => normalizeKey(m.current_name) === key);
+    if (hit) return hit;
+
+    // 2. Exact previous_names
+    for (const m of pool) {
+      let prevs = [];
+      try { prevs = JSON.parse(m.previous_names || "[]"); } catch {}
+      if (prevs.some((p) => normalizeKey(p) === key)) return m;
+    }
+
+    // 3. Contains or closest Levenshtein (threshold <= 35% of length)
+    let best = null, bestDist = Infinity;
+    for (const m of pool) {
+      const mk = normalizeKey(m.current_name);
+      const d = levenshtein(key, mk);
+      const maxAllow = Math.max(2, Math.floor(Math.max(key.length, mk.length) * 0.35));
+      if (d <= maxAllow && d < bestDist) { bestDist = d; best = m; }
+    }
+    return best;
+  }
+
+  // ---------------- AUTH & UNLOCK ----------------
+
+  async function tryUnlock(secret, who) {
+    setStatus("#lockStatus", "Verifying password…");
+    try {
+      const res = await apiPost({ action: "auth_check", secret, who });
+      if (!res || !res.ok) {
+        setStatus("#lockStatus", "Invalid password (or ADMIN_SECRET not set in Apps Script).", "err");
+        return false;
+      }
+      state.secret = secret;
+      state.who = who || state.who || "Admin";
+      localStorage.setItem(SECRET_KEY, secret);
+      localStorage.setItem(WHO_KEY, state.who);
+
+      $("#lockSection").classList.add("hidden");
+      $("#adminWorkspace").classList.remove("hidden");
+      $("#adminNav").classList.remove("hidden");
+      $("#lockBtn").classList.remove("hidden");
+      $("#dataPill").className = "data-pill live";
+      $("#dataPill").textContent = "UNLOCKED";
+      $("#authorInput").value = state.who;
+
+      await loadAdminBaseData();
+      return true;
+    } catch (e) {
+      setStatus("#lockStatus", "Could not connect to API: " + (e.message || e), "err");
+      return false;
+    }
+  }
+
+  function lockSession() {
+    state.secret = "";
+    localStorage.removeItem(SECRET_KEY);
+    $("#lockSection").classList.remove("hidden");
+    $("#adminWorkspace").classList.add("hidden");
+    $("#adminNav").classList.add("hidden");
+    $("#lockBtn").classList.add("hidden");
+    $("#dataPill").className = "data-pill";
+    $("#dataPill").textContent = "LOCKED";
+    $("#pwInput").value = "";
+    setStatus("#lockStatus", "Session locked.");
+  }
+
+  async function loadAdminBaseData() {
+    const [boot, subsRes] = await Promise.all([
+      apiGet({ action: "bootstrap" }),
+      apiPost({ action: "push_list", secret: state.secret, includeDisabled: true }),
+    ]);
+    state.alliance = boot.alliance || {};
+    state.members = boot.members || [];
+    state.shoutouts = boot.shoutouts || [];
+    state.hallOfFame = boot.hallOfFame || [];
+    state.excused = boot.excused || [];
+    state.latestSummary = boot.latestSummary || {};
+    state.subs = (subsRes && subsRes.ok && subsRes.subs) || [];
+
+    const dl = $("#adminMemberList");
+    dl.innerHTML = state.members
+      .filter((m) => String(m.status).toLowerCase() === "active")
+      .sort((a, b) => a.current_name.localeCompare(b.current_name))
+      .map((m) => `<option value="${esc(m.current_name)}">`).join("");
+
+    renderQuickAlerts();
+    renderComposer();
+    renderActiveCallouts();
+    renderPushSubscribers();
+    updateNotifyCount();
+  }
+
+  // ---------------- PUSH DELIVERY ENGINE ----------------
+
+  function liveSubsForTarget(targetType, targetValue, selectedCommanders) {
+    const live = state.subs.filter((s) => !s.disabled && s.username);
+    if (targetType === "rank") {
+      const ranks = String(targetValue || "").split(",").map((r) => r.trim().toUpperCase()).filter(Boolean);
+      return live.filter((s) => ranks.includes(String(s.memberRank || "").toUpperCase()));
+    }
+    if (targetType === "commanders") {
+      const want = new Set((selectedCommanders || []).map(normalizeKey));
+      return live.filter((s) => want.has(normalizeKey(s.username)));
+    }
+    return live;
+  }
+
+  async function sendPushToSubs(subs, payload, calloutId = null, force = false) {
+    if (!subs.length) return { sent: 0, total: 0, skipped: "No matching active subscribers" };
+
+    // Optional single-send claim gate for callouts
+    if (calloutId) {
+      const token = "t_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+      const cl = await apiPost({ action: "push_claim", secret: state.secret, calloutId, token, force });
+      if (!cl || !cl.ok) throw new Error((cl && cl.error) || "push_claim failed");
+      if (!cl.claimed) return { sent: 0, total: subs.length, skipped: "Already pushed at " + cl.pushedAt };
+    }
+
+    const keyRes = await apiPost({ action: "push_key", secret: state.secret, who: state.who });
+    if (!keyRes || !keyRes.ok) throw new Error((keyRes && keyRes.error) || "push_key failed");
+
+    const crypto = await getPushCrypto();
+    const built = [];
+    for (const sub of subs) {
+      try {
+        const msg = await crypto.buildPushRequest(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          payload,
+          { publicKey: keyRes.publicKey, privateKey: keyRes.privateKey, subject: keyRes.subject }
+        );
+        built.push({ endpoint: msg.endpoint, headers: msg.headers, bodyB64: msg.bodyB64 });
+      } catch (e) {
+        console.warn("Skip bad sub", sub.username, e);
+      }
+    }
+
+    const allResults = [];
+    let sent = 0, gone = 0;
+    for (let i = 0; i < built.length; i += 25) {
+      const batch = built.slice(i, i + 25);
+      const rel = await apiPost({ action: "push_relay", secret: state.secret, items: batch });
+      if (!rel || !rel.ok) throw new Error((rel && rel.error) || "push_relay failed");
+      sent += rel.sent || 0;
+      gone += rel.gone || 0;
+      if (rel.results) allResults.push(...rel.results);
+    }
+
+    if (allResults.length) {
+      await apiPost({ action: "push_apply", secret: state.secret, results: allResults }).catch(() => {});
+    }
+    return { sent, gone, total: built.length };
+  }
+
+  // ---------------- TAB 1: ALERTS & SHOUTOUTS ----------------
+
+  let armedKey = null, armedTimer = null;
+
+  function renderQuickAlerts() {
+    const panel = $("#alertPanel");
+    panel.innerHTML = (CFG.alerts || []).map((a) => `
+      <button type="button" class="btn-alert" data-alert-key="${esc(a.key)}">
+        <span>${esc(a.icon)}</span>
+        <span class="lbl">${esc(a.buttonLabel)}</span>
+      </button>
+    `).join("");
+
+    panel.onclick = async (e) => {
+      const btn = e.target.closest("[data-alert-key]");
+      if (!btn || btn.disabled) return;
+      const key = btn.dataset.alertKey;
+      const def = CFG.alerts.find((a) => a.key === key);
+      if (!def) return;
+
+      if (armedKey !== key) {
+        // First tap arms the button
+        $$("[data-alert-key]", panel).forEach((b) => {
+          b.classList.remove("armed");
+          const d = CFG.alerts.find((x) => x.key === b.dataset.alertKey);
+          if (d) $(".lbl", b).textContent = d.buttonLabel;
+        });
+        armedKey = key;
+        btn.classList.add("armed");
+        $(".lbl", btn).textContent = def.confirmLabel || "Tap again to send";
+        clearTimeout(armedTimer);
+        armedTimer = setTimeout(() => {
+          armedKey = null;
+          btn.classList.remove("armed");
+          $(".lbl", btn).textContent = def.buttonLabel;
+        }, 5000);
+        return;
+      }
+
+      // Second tap fires!
+      clearTimeout(armedTimer);
+      armedKey = null;
+      btn.classList.remove("armed");
+      $(".lbl", btn).textContent = "Sending…";
+      btn.disabled = true;
+      setStatus("#alertStatus", `Posting ${def.label} alert and notifying alliance…`);
+
+      try {
+        const res = await apiPost({
+          action: "callout",
+          secret: state.secret,
+          type: def.key,
+          message: def.note,
+          minutes: def.minutes,
+          author: state.who,
+        });
+        if (!res.ok) throw new Error(res.error);
+        const live = liveSubsForTarget("all");
+        const pushRes = await sendPushToSubs(live, {
+          title: def.pushTitle,
+          body: def.pushBody,
+          url: "./#overview",
+          tag: "ryse-" + def.key,
+        }, res.id);
+        setStatus("#alertStatus", `${def.icon} ${def.label} posted! Push delivered to ${pushRes.sent}/${pushRes.total} devices.`, "ok");
+        await refreshCalloutsOnly();
+      } catch (err) {
+        setStatus("#alertStatus", "Alert error: " + (err.message || err), "err");
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+          $(".lbl", btn).textContent = def.buttonLabel;
+        }, (CFG.alertCooldownSeconds || 10) * 1000);
+      }
+    };
+  }
+
+  async function onQuickAnnounce() {
+    const inp = $("#quickSayInput");
+    const msg = inp.value.trim();
+    if (!msg) return;
+    $("#quickSayBtn").disabled = true;
+    setStatus("#alertStatus", "Posting announcement & pushing…");
+    try {
+      const res = await apiPost({
+        action: "callout",
+        secret: state.secret,
+        type: "announcement",
+        message: msg,
+        hours: (CFG.quickAnnounce && CFG.quickAnnounce.hours) || 6,
+        author: state.who,
+      });
+      if (!res.ok) throw new Error(res.error);
+      const live = liveSubsForTarget("all");
+      const pRes = await sendPushToSubs(live, {
+        title: "📢 [RYsE] Announcement",
+        body: msg,
+        url: "./#overview",
+        tag: "ryse-announce",
+      }, res.id);
+      inp.value = "";
+      setStatus("#alertStatus", `Posted & pushed to ${pRes.sent}/${pRes.total} devices.`, "ok");
+      await refreshCalloutsOnly();
+    } catch (err) {
+      setStatus("#alertStatus", "Failed: " + (err.message || err), "err");
+    } finally {
+      $("#quickSayBtn").disabled = false;
+    }
+  }
+
+  function renderComposer() {
+    // Type tabs
+    const tabs = $("#typeTabs");
+    tabs.innerHTML = [
+      { k: "announcement", l: "Announcement" },
+      { k: "shoutout", l: "Shoutout" },
+    ].map((t) => `<button type="button" class="seg-btn ${state.calloutType === t.k ? "active" : ""}" data-ct="${t.k}">${t.l}</button>`).join("");
+    tabs.onclick = (e) => {
+      const b = e.target.closest("[data-ct]");
+      if (!b) return;
+      state.calloutType = b.dataset.ct;
+      renderComposer();
+    };
+
+    // Templates
+    const tmpls = ((CFG.callouts && CFG.callouts.templates) || []).filter((t) => t.type === state.calloutType);
+    const tSel = $("#templateSelect");
+    tSel.innerHTML = `<option value="">— Choose template —</option>` +
+      tmpls.map((t, i) => `<option value="${i}">${esc(t.label)}</option>`).join("");
+    tSel.onchange = () => {
+      const t = tmpls[Number(tSel.value)];
+      if (t) $("#messageInput").value = t.text;
+    };
+
+    // Badges
+    const badges = (CFG.callouts && CFG.callouts.badges) || [];
+    $("#badgeSelect").innerHTML = `<option value="">None</option>` +
+      badges.map((b) => `<option value="${esc(b.key)}">${esc(b.icon)} ${esc(b.label)}</option>`).join("");
+
+    renderCommanderPicker();
+  }
+
+  function renderCommanderPicker() {
+    const q = normalizeKey($("#commanderInput").value);
+    const active = state.members
+      .filter((m) => String(m.status).toLowerCase() === "active")
+      .filter((m) => !q || normalizeKey(m.current_name).includes(q))
+      .sort((a, b) => a.current_name.localeCompare(b.current_name));
+
+    $("#commanderChips").innerHTML = state.selectedCommanders.map((n) => `
+      <span class="chip">${esc(n)} <button type="button" data-rm-cmd="${esc(n)}">×</button></span>
+    `).join("");
+
+    $("#rosterGrid").innerHTML = active.slice(0, 120).map((m) => {
+      const on = state.selectedCommanders.includes(m.current_name);
+      return `<button type="button" class="roster-pill ${on ? "selected" : ""}" data-toggle-cmd="${esc(m.current_name)}">${esc(m.current_name)}</button>`;
+    }).join("");
+    updateNotifyCount();
+  }
+
+  function updateNotifyCount() {
+    const tType = $("#pushTargetType").value;
+    const tRank = $("#pushTargetRank").value;
+    const targets = liveSubsForTarget(tType, tRank, state.selectedCommanders);
+    $("#notifyCount").textContent = ` (${targets.length} matching subscribed device${targets.length === 1 ? "" : "s"})`;
+    $("#pushTargetBox").classList.toggle("hidden", !$("#notifyCheck").checked);
+    $("#pushRankField").classList.toggle("hidden", tType !== "rank");
+  }
+
+  async function postComposerCallout() {
+    const message = $("#messageInput").value.trim();
+    const commander = state.selectedCommanders.join(", ");
+    if (!message) { setStatus("#postStatus", "Message is required.", "err"); return; }
+    if (state.calloutType === "shoutout" && !commander) {
+      setStatus("#postStatus", "Pick at least one commander for a shoutout.", "err");
+      return;
+    }
+
+    const wantPush = $("#notifyCheck").checked;
+    const targetType = wantPush ? $("#pushTargetType").value : "all";
+    const targetValue = targetType === "rank" ? $("#pushTargetRank").value : (targetType === "commanders" ? commander : "");
+
+    $("#postBtn").disabled = true;
+    setStatus("#postStatus", "Posting callout…");
+
+    try {
+      const res = await apiPost({
+        action: "callout",
+        secret: state.secret,
+        type: state.calloutType,
+        commander,
+        targetType,
+        targetValue,
+        badge: $("#badgeSelect").value,
+        message,
+        hours: Number($("#durationSelect").value),
+        author: $("#authorInput").value.trim() || state.who,
+      });
+      if (!res.ok) throw new Error(res.error);
+
+      let note = "Callout posted!";
+      if (wantPush) {
+        const subs = liveSubsForTarget(targetType, targetValue, state.selectedCommanders);
+        const payload = {
+          title: state.calloutType === "shoutout" ? `⭐ [RYsE] Shoutout: ${commander}` : "📢 [RYsE] Alliance Notice",
+          body: message.slice(0, 220),
+          url: "./#overview",
+          tag: "ryse-callout-" + res.id,
+        };
+        state.lastPendingPush = { subs, payload, calloutId: res.id };
+        try {
+          const pRes = await sendPushToSubs(subs, payload, res.id, false);
+          note += ` Push delivered to ${pRes.sent}/${pRes.total} devices.`;
+          $("#retryNotifyBtn").classList.add("hidden");
+          state.lastPendingPush = null;
+        } catch (pErr) {
+          note += ` Posted, but push failed: ${pErr.message}. Click Retry Push.`;
+          $("#retryNotifyBtn").classList.remove("hidden");
+        }
+      }
+
+      setStatus("#postStatus", note, "ok");
+      $("#messageInput").value = "";
+      state.selectedCommanders = [];
+      renderCommanderPicker();
+      await refreshCalloutsOnly();
+    } catch (err) {
+      setStatus("#postStatus", "Post failed: " + (err.message || err), "err");
+    } finally {
+      $("#postBtn").disabled = false;
+    }
+  }
+
+  async function refreshCalloutsOnly() {
+    const boot = await apiGet({ action: "bootstrap" });
+    state.shoutouts = boot.shoutouts || [];
+    renderActiveCallouts();
+  }
+
+  function renderActiveCallouts() {
+    const now = Date.now();
+    const active = (state.shoutouts || []).filter((c) => !c.Expires || Date.parse(c.Expires) > now);
+    const el = $("#activeCalloutsList");
+    if (!active.length) { el.innerHTML = `<p class="muted">No active shoutouts or announcements right now.</p>`; return; }
+    el.innerHTML = active.map((c) => `
+      <div class="callout-card ${c.Type === "announcement" ? "announcement" : ""}">
+        <div class="callout-top">
+          <div>
+            <strong>${esc(c.Type)}</strong> ${c.Commander ? "· " + esc(c.Commander) : ""}
+            ${c.Pushed ? `<span class="pill-tag pill-pass">Pushed</span>` : ""}
+          </div>
+          <button type="button" class="btn-danger btn-sm" data-expire-id="${esc(c.Id)}">Remove now</button>
+        </div>
+        <p class="callout-msg">${esc(c.Message)}</p>
+        <div class="hint">Created ${esc(dateOnly(c.Created))}${c.Expires ? " · Expires " + new Date(c.Expires).toLocaleString() : " · Until removed"}</div>
+      </div>`).join("");
+
+    el.onclick = async (e) => {
+      const b = e.target.closest("[data-expire-id]");
+      if (!b) return;
+      b.disabled = true;
+      await apiPost({ action: "callout_expire", secret: state.secret, id: b.dataset.expireId });
+      await refreshCalloutsOnly();
+    };
+  }
+
+  // ---------------- TAB 2: PUSH SUBSCRIBERS (USERNAME MANAGEMENT) ----------------
+
+  async function reloadPushSubscribers() {
+    const res = await apiPost({ action: "push_list", secret: state.secret, includeDisabled: true });
+    if (res && res.ok) state.subs = res.subs || [];
+    renderPushSubscribers();
+    updateNotifyCount();
+  }
+
+  function renderPushSubscribers() {
+    const q = normalizeKey($("#pushSubSearch").value);
+    const liveCount = state.subs.filter((s) => !s.disabled && s.username).length;
+    const formerOrUnlinked = state.subs.filter((s) => s.memberStatus === "former" || !s.username || s.disabled).length;
+
+    $("#pushSubStats").innerHTML = `
+      <div class="stat-card gold"><div class="stat-label">Active Linked Devices</div><div class="stat-val">${liveCount}</div></div>
+      <div class="stat-card"><div class="stat-label">Total Stored Rows</div><div class="stat-val">${state.subs.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Former / Unlinked / Disabled</div><div class="stat-val warn">${formerOrUnlinked}</div></div>
+    `;
+
+    const filtered = state.subs.filter((s) =>
+      !q || normalizeKey(s.username).includes(q) || normalizeKey(s.ua).includes(q) || normalizeKey(s.memberStatus).includes(q)
+    );
+
+    const tbody = $("#pushSubTable tbody");
+    tbody.innerHTML = filtered.map((s) => {
+      const statusBadge = s.disabled
+        ? `<span class="pill-tag pill-fail">disabled</span>`
+        : s.memberStatus === "active"
+          ? `<span class="pill-tag pill-pass">active</span>`
+          : `<span class="pill-tag pill-excused">${esc(s.memberStatus || "unlinked")}</span>`;
+      const rankHtml = s.memberRank ? `<span class="rank-badge rank-${esc(s.memberRank)}">${esc(s.memberRank)}</span>` : "";
+      return `<tr>
+        <td><strong>${esc(s.username || "(unlinked)")}</strong></td>
+        <td>${rankHtml} ${statusBadge}</td>
+        <td class="muted" style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(s.ua)}">${esc(s.ua || "Unknown browser")}</td>
+        <td class="mono muted">${esc(dateOnly(s.lastSeen || s.created))}</td>
+        <td class="mono">${s.lastResult ? esc(s.lastResult) : "—"} ${s.fails ? `<span class="down">(${s.fails} fails)</span>` : ""}</td>
+        <td>
+          <div class="picker-row">
+            ${!s.disabled && s.username ? `<button type="button" class="btn-alert btn-sm" data-ping-id="${esc(s.id)}">Ping</button>` : ""}
+            ${s.username ? `<button type="button" class="btn-ghost btn-sm" data-unlink-id="${esc(s.id)}">Unlink</button>` : ""}
+            <button type="button" class="btn-danger btn-sm" data-remove-id="${esc(s.id)}">Delete</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="6" class="muted" style="text-align:center;">No subscribed devices yet.</td></tr>`;
+
+    tbody.onclick = async (e) => {
+      const unlinkBtn = e.target.closest("[data-unlink-id]");
+      if (unlinkBtn) {
+        unlinkBtn.disabled = true;
+        setStatus("#pushSubStatus", "Removing username association…");
+        const r = await apiPost({ action: "push_unlink", secret: state.secret, id: unlinkBtn.dataset.unlinkId });
+        setStatus("#pushSubStatus", r.ok ? `Unlinked ${r.previousUsername || "device"} (notifications paused until re-linked).` : r.error, r.ok ? "ok" : "err");
+        await reloadPushSubscribers();
+        return;
+      }
+
+      const rmBtn = e.target.closest("[data-remove-id]");
+      if (rmBtn) {
+        if (!confirm("Permanently delete this device subscription?")) return;
+        rmBtn.disabled = true;
+        const r = await apiPost({ action: "push_remove", secret: state.secret, id: rmBtn.dataset.removeId });
+        setStatus("#pushSubStatus", r.ok ? "Subscription deleted." : r.error, r.ok ? "ok" : "err");
+        await reloadPushSubscribers();
+        return;
+      }
+
+      const pingBtn = e.target.closest("[data-ping-id]");
+      if (pingBtn) {
+        const sub = state.subs.find((x) => x.id === pingBtn.dataset.pingId);
+        if (!sub) return;
+        const text = prompt(`Direct push message to ${sub.username}:`, `Hey ${sub.username} — please check RYsE Alliance chat!`);
+        if (!text) return;
+        pingBtn.disabled = true;
+        setStatus("#pushSubStatus", `Sending direct push to ${sub.username}…`);
+        try {
+          const res = await sendPushToSubs([sub], {
+            title: `🔔 [RYsE] Direct Message`,
+            body: text,
+            url: "./#overview",
+            tag: "ryse-dm-" + Date.now(),
+          });
+          setStatus("#pushSubStatus", `Direct push to ${sub.username}: ${res.sent}/${res.total} delivered.`, res.sent ? "ok" : "err");
+          await reloadPushSubscribers();
+        } catch (err) {
+          setStatus("#pushSubStatus", "Ping failed: " + err.message, "err");
+        }
+      }
+    };
+  }
+
+  // ---------------- TAB 3: PHONE OCR SMART PASTE ----------------
+
+  function parseOcrText() {
+    const raw = $("#ocrInput").value.trim();
+    const cat = $("#ocrCategory").value;
+    if (!raw) { setStatus("#ocrStatus", "Paste OCR text, CSV, or JSON first.", "err"); return; }
+
+    let parsed = [];
+    // 1. Try JSON array directly
+    if (raw.startsWith("[") || raw.startsWith("{")) {
+      try {
+        const j = JSON.parse(raw);
+        const arr = Array.isArray(j) ? j : (j.members || j.players || j.entries || []);
+        parsed = arr.map((it) => ({
+          raw: JSON.stringify(it),
+          name: it.name || it.member_name || it.current_name || "",
+          rank: it.rank || it.rank_badge || "",
+          value: it.power_level || it.power || it.score || it.kills || it.amount || it.thp || it.waves_survived || "",
+        }));
+      } catch {}
+    }
+
+    // 2. Smart line-by-line Phone OCR / CSV parser
+    if (!parsed.length) {
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const noiseRe = /^(rank|power|kills|score|donation|total|alliance|server|ryse|\[ryse\]|member|online|offline|\d+\s*(h|m|d)\s*ago)$/i;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (noiseRe.test(line)) continue;
+
+        // CSV / TSV split first
+        const parts = line.includes("\t") ? line.split("\t") : (line.includes(",") && !/^\d+,\d{3}/.test(line) ? line.split(",") : null);
+        if (parts && parts.length >= 2) {
+          const rankTok = parts.find((p) => /^R[1-5]$/i.test(p.trim())) || "";
+          const numTok = parts.slice().reverse().find((p) => /^[0-9][0-9.,]*\s*[KMB]?$/i.test(p.trim())) || "";
+          const nameTok = parts.find((p) => p !== rankTok && p !== numTok && !/^\d{1,3}$/.test(p.trim())) || parts[0];
+          if (nameTok && numTok) {
+            parsed.push({ raw: line, name: nameTok.trim(), rank: rankTok.trim().toUpperCase(), value: numTok.trim() });
+            continue;
+          }
+        }
+
+        // Single-line OCR: "[#] [R3] Name   151.7M" or "Name 15,929,625"
+        const m = line.match(/^(?:\d+\s+)?(?:(R[1-5])\s+)?(.+?)\s+(?:(R[1-5])\s+)?([0-9][0-9.,]*\s*[KMB]?)$/i);
+        if (m) {
+          parsed.push({
+            raw: line,
+            name: m[2].replace(/^\[RYsE\]\s*/i, "").trim(),
+            rank: (m[1] || m[3] || "").toUpperCase(),
+            value: m[4].trim(),
+          });
+          continue;
+        }
+
+        // Multi-line Phone OCR pair: Name on line i, Value on line i+1
+        if (i + 1 < lines.length && /^[0-9][0-9.,]*\s*[KMB]?$/i.test(lines[i + 1])) {
+          const rankM = line.match(/\b(R[1-5])\b/i);
+          const cleanName = line.replace(/\bR[1-5]\b/gi, "").replace(/^\[RYsE\]\s*/i, "").trim();
+          if (cleanName && !/^\d+$/.test(cleanName)) {
+            parsed.push({ raw: line + " / " + lines[i + 1], name: cleanName, rank: rankM ? rankM[1].toUpperCase() : "", value: lines[i + 1] });
+            i++;
+          }
+        }
+      }
+    }
+
+    state.ocrRows = parsed.map((p) => {
+      const m = fuzzyMatchMember(p.name);
+      return {
+        raw: p.raw,
+        extractedName: p.name,
+        memberId: m ? m.id : "",
+        memberName: m ? m.current_name : p.name,
+        matched: !!m,
+        rank: p.rank || (m ? m.rank : "R3"),
+        value: p.value,
+        include: true,
+      };
+    });
+
+    if (!state.ocrRows.length) {
+      setStatus("#ocrStatus", "No commander + score pairs detected. Try formatting as 'Commander Name  151.7M' per line.", "err");
+      $("#ocrPreviewPanel").classList.add("hidden");
+      return;
+    }
+
+    const matchedCount = state.ocrRows.filter((r) => r.matched).length;
+    setStatus("#ocrStatus", `Parsed ${state.ocrRows.length} rows (${matchedCount} fuzzy-matched to RYsE roster). Review & save below.`, "ok");
+    renderOcrPreview(cat);
+  }
+
+  function renderOcrPreview(cat) {
+    $("#ocrPreviewPanel").classList.remove("hidden");
+    $("#ocrPreviewTitle").textContent = `Preview ${state.ocrRows.length} ${cat.toUpperCase()} Rows`;
+    const memberOpts = `<option value="">+ Keep as new / raw name</option>` +
+      state.members.slice().sort((a, b) => a.current_name.localeCompare(b.current_name))
+        .map((m) => `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)})</option>`).join("");
+
+    $("#ocrPreviewTable tbody").innerHTML = state.ocrRows.map((r, i) => `
+      <tr data-ocr-idx="${i}">
+        <td class="muted mono" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.raw)}">${esc(r.extractedName)}</td>
+        <td>
+          <select class="ocr-mem-sel" style="width:190px;">${memberOpts}</select>
+          ${r.matched ? `<span class="pill-tag pill-pass">Matched</span>` : `<span class="pill-tag pill-excused">New</span>`}
+        </td>
+        <td><input type="text" class="ocr-rank-in" value="${esc(r.rank)}" style="width:54px;"></td>
+        <td class="num"><input type="text" class="ocr-val-in" value="${esc(r.value)}" style="width:120px;text-align:right;"></td>
+        <td><input type="checkbox" class="ocr-inc-in" ${r.include ? "checked" : ""}></td>
+      </tr>`).join("");
+
+    $$("#ocrPreviewTable tbody tr").forEach((tr) => {
+      const idx = Number(tr.dataset.ocrIdx);
+      const sel = $(".ocr-mem-sel", tr);
+      if (state.ocrRows[idx].memberId) sel.value = state.ocrRows[idx].memberId;
+      sel.onchange = () => {
+        const m = state.members.find((x) => x.id === sel.value);
+        state.ocrRows[idx].memberId = m ? m.id : "";
+        state.ocrRows[idx].memberName = m ? m.current_name : state.ocrRows[idx].extractedName;
+      };
+      $(".ocr-rank-in", tr).oninput = (e) => { state.ocrRows[idx].rank = e.target.value.trim().toUpperCase(); };
+      $(".ocr-val-in", tr).oninput = (e) => { state.ocrRows[idx].value = e.target.value.trim(); };
+      $(".ocr-inc-in", tr).onchange = (e) => { state.ocrRows[idx].include = e.target.checked; };
+    });
+  }
+
+  async function saveOcrRows() {
+    const rows = state.ocrRows.filter((r) => r.include);
+    if (!rows.length) return;
+    const cat = $("#ocrCategory").value;
+    const date = $("#ocrDate").value || todayIso();
+
+    $("#ocrSaveBtn").disabled = true;
+    setStatus("#ocrStatus", `Saving ${rows.length} rows to Google Sheets…`);
+
+    try {
+      let res;
+      if (cat === "members") {
+        res = await apiPost({
+          action: "sync_members", secret: state.secret, date,
+          members: rows.map((r) => ({ id: r.memberId, name: r.memberName, rank: r.rank || "R3", power_level: r.value, status: "active" })),
+        });
+      } else if (cat === "kills") {
+        res = await apiPost({
+          action: "sync_kills", secret: state.secret, date, author: state.who,
+          entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, score: parseCompact(r.value) })),
+        });
+      } else if (cat === "thp") {
+        res = await apiPost({
+          action: "sync_thp", secret: state.secret, date,
+          entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, total_hero_power: parseCompact(r.value) })),
+        });
+      } else if (cat === "vs") {
+        res = await apiPost({
+          action: "sync_vs", secret: state.secret, date, author: state.who,
+          entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, score: parseCompact(r.value) })),
+        });
+      } else if (cat === "donations") {
+        res = await apiPost({
+          action: "sync_donations", secret: state.secret, date, author: state.who,
+          entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, amount: parseCompact(r.value) })),
+        });
+      } else if (cat === "exercise") {
+        res = await apiPost({
+          action: "sync_exercise", secret: state.secret, date, author: state.who,
+          entries: rows.map((r, i) => ({ member_id: r.memberId, member_name: r.memberName, rank: i + 1, score: parseCompact(r.value) })),
+        });
+      } else if (cat === "zombie_siege") {
+        res = await apiPost({
+          action: "sync_zombie_siege", secret: state.secret, date, author: state.who,
+          entries: rows.map((r, i) => ({ member_id: r.memberId, member_name: r.memberName, ranking: i + 1, waves_survived: Number(r.value) || 0, is_perfect: Number(r.value) >= 20 })),
+        });
+      }
+      if (!res || !res.ok) throw new Error((res && res.error) || "Sync failed");
+      setStatus("#ocrStatus", `Saved ${rows.length} ${cat} records for ${date} to Google Sheets!`, "ok");
+      $("#ocrPreviewPanel").classList.add("hidden");
+      $("#ocrInput").value = "";
+      await loadAdminBaseData();
+    } catch (err) {
+      setStatus("#ocrStatus", "Save error: " + (err.message || err), "err");
+    } finally {
+      $("#ocrSaveBtn").disabled = false;
+    }
+  }
+
+  // ---------------- TAB 4: ROSTER MASS EDIT, UNMATCHED & WAITING LIST ----------------
+
+  async function renderRosterAdminTab() {
+    renderMassEditTable();
+    const [unmRes, wlRes] = await Promise.all([
+      apiPost({ action: "admin_data", secret: state.secret, sheet: "UnmatchedNames" }),
+      apiPost({ action: "admin_data", secret: state.secret, sheet: "WaitingListMembers" }),
+    ]);
+
+    const pendingUnm = ((unmRes && unmRes.data) || []).filter((u) => String(u.status || "").toLowerCase() !== "resolved");
+    $("#unmatchedList").innerHTML = pendingUnm.map((u) => `
+      <div class="callout-card" style="margin-bottom:8px;">
+        <div class="callout-top">
+          <strong>${esc(u.name)}</strong>
+          <span class="pill-tag pill-excused">${esc(u.source || "ocr")}</span>
+        </div>
+        <div class="picker-row">
+          <button type="button" class="btn-primary btn-sm" data-resolve-unm="${esc(u.id)}">Mark Resolved</button>
+          <button type="button" class="btn-danger btn-sm" data-del-unm="${esc(u.id)}">Delete</button>
+        </div>
+      </div>`).join("") || `<p class="muted">No unresolved unmatched names.</p>`;
+
+    $("#unmatchedList").onclick = async (e) => {
+      const rBtn = e.target.closest("[data-resolve-unm]");
+      if (rBtn) {
+        await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "UnmatchedNames", record: { id: rBtn.dataset.resolveUnm, status: "resolved" } });
+        renderRosterAdminTab();
+      }
+      const dBtn = e.target.closest("[data-del-unm]");
+      if (dBtn) {
+        await apiPost({ action: "entity_delete", secret: state.secret, sheet: "UnmatchedNames", id: dBtn.dataset.delUnm });
+        renderRosterAdminTab();
+      }
+    };
+
+    const wl = (wlRes && wlRes.data) || [];
+    $("#waitingListBox").innerHTML = wl.map((w) => `
+      <div class="callout-card announcement" style="margin-bottom:8px;">
+        <div class="callout-top">
+          <strong>${esc(w.name)}</strong>
+          <button type="button" class="btn-danger btn-sm" data-del-wl="${esc(w.id)}">Remove</button>
+        </div>
+        <div class="hint">Power: ${esc(w.total_power || "—")} · Server: ${esc(w.server || "2254")} · ${esc(w.notes || "")}</div>
+      </div>`).join("") || `<p class="muted">Waiting list is empty.</p>`;
+
+    $("#waitingListBox").onclick = async (e) => {
+      const b = e.target.closest("[data-del-wl]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "WaitingListMembers", id: b.dataset.delWl });
+      renderRosterAdminTab();
+    };
+  }
+
+  function renderMassEditTable() {
+    const q = normalizeKey($("#adminRosterSearch").value);
+    const list = state.members
+      .filter((m) => !q || normalizeKey(m.current_name).includes(q))
+      .sort((a, b) => {
+        const sa = String(a.status).toLowerCase() === "active" ? 0 : 1;
+        const sb = String(b.status).toLowerCase() === "active" ? 0 : 1;
+        return sa - sb || a.current_name.localeCompare(b.current_name);
+      });
+
+    const tbody = $("#massEditTable tbody");
+    tbody.innerHTML = list.map((m) => `
+      <tr data-mid="${esc(m.id)}">
+        <td><strong>${esc(m.current_name)}</strong></td>
+        <td>
+          <select data-field="rank">
+            ${["R5", "R4", "R3", "R2", "R1"].map((r) => `<option ${m.rank === r ? "selected" : ""}>${r}</option>`).join("")}
+          </select>
+        </td>
+        <td>
+          <select data-field="status">
+            ${["active", "inactive", "visitor", "former"].map((s) => `<option ${String(m.status).toLowerCase() === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </td>
+        <td><input type="text" data-field="power_level" value="${esc(m.power_level || "")}" style="width:92px;"></td>
+        <td><input type="text" data-field="current_total_hero_power" value="${esc(m.current_total_hero_power || "")}" style="width:92px;"></td>
+        <td><input type="text" data-field="current_kills" value="${esc(m.current_kills || "")}" style="width:92px;"></td>
+        <td><input type="text" data-field="notes" value="${esc(m.notes || "")}" style="width:150px;"></td>
+      </tr>`).join("");
+
+    tbody.onchange = (e) => {
+      const tr = e.target.closest("tr[data-mid]");
+      const field = e.target.dataset.field;
+      if (!tr || !field) return;
+      const id = tr.dataset.mid;
+      const cur = state.dirtyMembers.get(id) || { id };
+      cur[field] = e.target.value;
+      state.dirtyMembers.set(id, cur);
+      setStatus("#rosterStatus", `${state.dirtyMembers.size} member(s) modified — click Save Modified Rows.`, "");
+    };
+  }
+
+  // ---------------- TAB 5: TRAINS & HIVE MAP ----------------
+
+  async function renderTrainsAndHiveAdmin() {
+    const [trMod, hvMod] = await Promise.all([
+      apiGet({ action: "module", name: "trains" }),
+      apiGet({ action: "module", name: "hive" }),
+    ]);
+    state.trains = (trMod.rosters || []).slice().sort((a, b) => String(b.train_date).localeCompare(String(a.train_date)));
+    state.hiveMaps = hvMod.maps || [];
+
+    $("#adminTrainGrid").innerHTML = state.trains.map((t) => `
+      <div class="train-card">
+        <div class="train-card-head">
+          <span class="train-date">🚂 ${esc(dateOnly(t.train_date))}</span>
+          <button type="button" class="btn-danger btn-sm" data-del-train="${esc(t.id)}">Delete</button>
+        </div>
+        <div><strong>${esc(t.train_name || "Alliance Train")}</strong> · ${esc(t.departure_time || "20:00")}</div>
+        <div class="train-slot"><span class="muted">Conductor</span><strong>${esc(t.conductor_name || "—")}</strong></div>
+        <div class="train-slot"><span class="muted">VIP</span><strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong></div>
+      </div>`).join("") || `<p class="muted">No trains yet.</p>`;
+
+    $("#adminTrainGrid").onclick = async (e) => {
+      const b = e.target.closest("[data-del-train]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "TrainRosters", id: b.dataset.delTrain });
+      renderTrainsAndHiveAdmin();
+    };
+
+    const hSel = $("#adminHiveSelect");
+    hSel.innerHTML = state.hiveMaps.map((m) => `<option value="${esc(m.id)}">${esc(m.name || "Hive Map")}</option>`).join("");
+    if (state.hiveMaps.length) loadAdminHiveEditor(state.hiveMaps[0]);
+  }
+
+  function loadAdminHiveEditor(mapObj) {
+    state.activeHiveMap = mapObj;
+    try { state.activeHiveTiles = JSON.parse(mapObj.tiles || "[]"); } catch { state.activeHiveTiles = []; }
+    const cols = Number(mapObj.width) || (state.activeHiveTiles[0] && state.activeHiveTiles[0].length) || 30;
+    const wrap = $("#adminHiveWrap");
+    const cells = [];
+    for (let r = 0; r < state.activeHiveTiles.length; r++) {
+      for (let c = 0; c < cols; c++) {
+        const t = (state.activeHiveTiles[r] && state.activeHiveTiles[r][c]) || { label: "", type: "empty", color: "" };
+        const bg = t.color || (t.type === "member" ? "#2563eb" : "");
+        cells.push(`<div class="hive-cell editable" data-r="${r}" data-c="${c}" style="${bg ? "background:" + esc(bg) : ""}" title="${esc(t.label)}">${esc((t.label || "").slice(0, 3))}</div>`);
+      }
+    }
+    wrap.innerHTML = `<div class="hive-grid" style="grid-template-columns:repeat(${cols}, 24px);">${cells.join("")}</div>`;
+    wrap.onclick = (e) => {
+      const cell = e.target.closest(".hive-cell");
+      if (!cell) return;
+      const r = Number(cell.dataset.r), c = Number(cell.dataset.c);
+      if (e.shiftKey) {
+        state.activeHiveTiles[r][c] = { label: "", type: "empty", color: "", groupId: null };
+        cell.style.background = "";
+        cell.textContent = "";
+      } else {
+        const lbl = $("#hiveBrushLabel").value.trim();
+        const col = $("#hiveBrushColor").value;
+        state.activeHiveTiles[r][c] = { label: lbl, type: lbl ? "member" : "zone", color: col, groupId: null };
+        cell.style.background = col;
+        cell.textContent = lbl.slice(0, 3);
+        cell.title = lbl;
+      }
+    };
+  }
+
+  async function autoGenerateNextWeekTrains() {
+    const vsTop = (state.latestSummary.vsByMember || []).slice().sort((a, b) => (b.total || 0) - (a.total || 0));
+    const donTop = (state.latestSummary.donByMember || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
+    const pool = [...vsTop.map((x) => x.member_name), ...donTop.map((x) => x.member_name)]
+      .filter((n, i, a) => n && a.indexOf(n) === i);
+    if (pool.length < 4) {
+      setStatus("#trainStatus", "Not enough VS/Donation leaderboard data to auto-generate.", "err");
+      return;
+    }
+
+    const now = new Date();
+    const daysUntilSun = (7 - now.getUTCDay()) % 7 || 7;
+    const sun = new Date(now.getTime() + daysUntilSun * 86400000);
+    const rosters = [];
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(sun.getTime() + d * 86400000).toISOString().slice(0, 10);
+      const cond = pool[(d * 2) % pool.length];
+      const vip = pool[(d * 2 + 1) % pool.length];
+      rosters.push({
+        train_date: dt,
+        departure_time: "20:00",
+        train_name: `${dt} RYsE Train`,
+        conductor_name: cond,
+        vip_name: vip,
+        roster_type: "scheduled",
+        notes: "Auto-generated from weekly top VS & Donations",
+      });
+    }
+
+    setStatus("#trainStatus", "Saving 7 auto-generated trains…");
+    const res = await apiPost({ action: "sync_trains", secret: state.secret, rosters });
+    setStatus("#trainStatus", res.ok ? `Created ${res.inserted} weekly train slots starting ${rosters[0].train_date}!` : res.error, res.ok ? "ok" : "err");
+    renderTrainsAndHiveAdmin();
+  }
+
+  // ---------------- TAB 6: GOVERNANCE (VIOLATIONS, EXCUSED, HOF, LOGS) ----------------
+
+  async function renderGovTab() {
+    let vioDefs = [];
+    try { vioDefs = JSON.parse(state.alliance.violation_definitions || "[]"); } catch {}
+    $("#vioType").innerHTML = (vioDefs.length ? vioDefs : [{ id: "v1", name: "Plunder Offense" }, { id: "v2", name: "Missed VS" }, { id: "v3", name: "Non-responsive" }])
+      .map((v) => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join("");
+
+    const [vioRes, logRes] = await Promise.all([
+      apiPost({ action: "admin_data", secret: state.secret, sheet: "Violations" }),
+      apiPost({ action: "admin_data", secret: state.secret, sheet: "Admin Log", limit: 40 }),
+    ]);
+
+    const vios = ((vioRes && vioRes.data) || []).slice().reverse();
+    $("#vioList").innerHTML = vios.map((v) => `
+      <div class="callout-card" style="margin-bottom:8px;border-left-color:var(--red);">
+        <div class="callout-top">
+          <strong>${esc(v.member_name)} — ${esc(v.violation_type_name)}</strong>
+          <button type="button" class="btn-danger btn-sm" data-del-vio="${esc(v.id)}">Delete</button>
+        </div>
+        <div class="hint">${esc(dateOnly(v.recorded_date))} · ${esc(v.notes || "")}</div>
+      </div>`).join("") || `<p class="muted">No violations logged.</p>`;
+
+    $("#vioList").onclick = async (e) => {
+      const b = e.target.closest("[data-del-vio]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "Violations", id: b.dataset.delVio });
+      renderGovTab();
+    };
+
+    $("#excList").innerHTML = (state.excused || []).slice().reverse().map((ex) => {
+      const m = state.members.find((x) => x.id === ex.member_id);
+      return `<div class="callout-card announcement" style="margin-bottom:8px;">
+        <div class="callout-top">
+          <strong>${esc(m ? m.current_name : ex.member_id)} (${esc(ex.record_type || "vs")})</strong>
+          <button type="button" class="btn-danger btn-sm" data-del-exc="${esc(ex.id)}">Delete</button>
+        </div>
+        <div class="hint">${esc(dateOnly(ex.start_date))} → ${esc(dateOnly(ex.end_date))} · ${esc(ex.reason || "")}</div>
+      </div>`;
+    }).join("") || `<p class="muted">No excused records.</p>`;
+
+    $("#excList").onclick = async (e) => {
+      const b = e.target.closest("[data-del-exc]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "ExcusedRecords", id: b.dataset.delExc });
+      await loadAdminBaseData();
+      renderGovTab();
+    };
+
+    $("#adminHofList").innerHTML = (state.hallOfFame || []).slice().reverse().map((h) => `
+      <div class="callout-card" style="margin-bottom:8px;">
+        <div class="callout-top">
+          <strong>🏆 ${esc(h.Commander)} — ${esc(h.Event)} (${esc(h.Week)})</strong>
+          <button type="button" class="btn-danger btn-sm" data-del-hof="${esc(h.Id)}">Delete</button>
+        </div>
+      </div>`).join("") || `<p class="muted">No Hall of Fame entries yet.</p>`;
+
+    $("#adminHofList").onclick = async (e) => {
+      const b = e.target.closest("[data-del-hof]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "Hall of Fame", id: b.dataset.delHof });
+      await loadAdminBaseData();
+      renderGovTab();
+    };
+
+    const logs = ((logRes && logRes.data) || []).slice().reverse();
+    $("#adminLogTable tbody").innerHTML = logs.map((l) => `<tr>
+      <td class="mono muted">${esc(String(l.Time || "").slice(5, 19).replace("T", " "))}</td>
+      <td>${esc(l.Event)}</td>
+      <td><span class="pill-tag ${l.Result === "ok" ? "pill-pass" : l.Result === "denied" ? "pill-fail" : "pill-info"}">${esc(l.Result)}</span></td>
+      <td class="muted">${esc(l.Detail)}</td>
+    </tr>`).join("");
+  }
+
+  // ---------------- NAVIGATION & WIRING ----------------
+
+  function switchAdminTab(tab) {
+    state.atab = tab;
+    $$("#adminNav .nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.atab === tab));
+    $$(".atab-view").forEach((v) => v.classList.toggle("hidden", v.id !== "aview-" + tab));
+
+    if (tab === "push") reloadPushSubscribers();
+    if (tab === "roster") renderRosterAdminTab();
+    if (tab === "trains") renderTrainsAndHiveAdmin();
+    if (tab === "gov") renderGovTab();
+  }
+
+  function wireEvents() {
+    $("#ocrDate").value = todayIso();
+    $("#trDate").value = todayIso();
+    $("#excStart").value = todayIso();
+    $("#excEnd").value = todayIso();
+
+    $("#unlockBtn").onclick = () => tryUnlock($("#pwInput").value.trim(), $("#adminWhoInput").value.trim());
+    $("#pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#unlockBtn").click(); });
+    $("#lockBtn").onclick = lockSession;
+
+    $("#adminNav").onclick = (e) => {
+      const b = e.target.closest(".nav-tab");
+      if (b) switchAdminTab(b.dataset.atab);
+    };
+
+    // Quick announce & composer
+    $("#quickSayBtn").onclick = onQuickAnnounce;
+    $("#commanderInput").addEventListener("input", renderCommanderPicker);
+    $("#commanderAdd").onclick = () => {
+      const v = $("#commanderInput").value.trim();
+      if (v && !state.selectedCommanders.includes(v)) {
+        state.selectedCommanders.push(v);
+        $("#commanderInput").value = "";
+        renderCommanderPicker();
+      }
+    };
+    $("#commanderChips").onclick = (e) => {
+      const b = e.target.closest("[data-rm-cmd]");
+      if (!b) return;
+      state.selectedCommanders = state.selectedCommanders.filter((x) => x !== b.dataset.rmCmd);
+      renderCommanderPicker();
+    };
+    $("#rosterGrid").onclick = (e) => {
+      const b = e.target.closest("[data-toggle-cmd]");
+      if (!b) return;
+      const n = b.dataset.toggleCmd;
+      if (state.selectedCommanders.includes(n)) state.selectedCommanders = state.selectedCommanders.filter((x) => x !== n);
+      else state.selectedCommanders.push(n);
+      renderCommanderPicker();
+    };
+    $("#notifyCheck").onchange = updateNotifyCount;
+    $("#pushTargetType").onchange = updateNotifyCount;
+    $("#pushTargetRank").onchange = updateNotifyCount;
+    $("#postBtn").onclick = postComposerCallout;
+    $("#clearBtn").onclick = () => { $("#messageInput").value = ""; state.selectedCommanders = []; renderCommanderPicker(); };
+    $("#retryNotifyBtn").onclick = async () => {
+      if (!state.lastPendingPush) return;
+      const { subs, payload, calloutId } = state.lastPendingPush;
+      const r = await sendPushToSubs(subs, payload, calloutId, true);
+      setStatus("#postStatus", `Retry push delivered to ${r.sent}/${r.total} devices.`, "ok");
+      $("#retryNotifyBtn").classList.add("hidden");
+    };
+    $("#reloadCalloutsBtn").onclick = refreshCalloutsOnly;
+
+    // Push subscribers
+    $("#pushSubSearch").addEventListener("input", renderPushSubscribers);
+    $("#reloadSubsBtn").onclick = reloadPushSubscribers;
+    $("#pruneFormerBtn").onclick = async () => {
+      if (!confirm("Remove all push subscriptions belonging to former/inactive or unlinked members?")) return;
+      const res = await apiPost({ action: "push_prune_former", secret: state.secret, mode: "delete" });
+      setStatus("#pushSubStatus", res.ok ? `Pruned ${res.pruned} subscriptions (${(res.usernames || []).join(", ") || "none"}).` : res.error, res.ok ? "ok" : "err");
+      await reloadPushSubscribers();
+    };
+
+    // Phone OCR Smart Paste
+    $("#ocrParseBtn").onclick = parseOcrText;
+    $("#ocrClearBtn").onclick = () => { $("#ocrInput").value = ""; $("#ocrPreviewPanel").classList.add("hidden"); setStatus("#ocrStatus", ""); };
+    $("#ocrSaveBtn").onclick = saveOcrRows;
+
+    // Roster & Mass Edit
+    $("#adminRosterSearch").addEventListener("input", renderMassEditTable);
+    $("#addMemberBtn").onclick = async () => {
+      const name = $("#newMemName").value.trim();
+      if (!name) return;
+      const r = await apiPost({
+        action: "entity_upsert", secret: state.secret, sheet: "Members",
+        record: { current_name: name, rank: $("#newMemRank").value, power_level: $("#newMemPower").value.trim(), status: $("#newMemStatus").value, join_date: todayIso() },
+      });
+      setStatus("#rosterStatus", r.ok ? `Added ${name}!` : r.error, r.ok ? "ok" : "err");
+      $("#newMemName").value = "";
+      await loadAdminBaseData();
+      renderMassEditTable();
+    };
+    $("#saveMassEditBtn").onclick = async () => {
+      if (!state.dirtyMembers.size) { setStatus("#rosterStatus", "No unsaved edits."); return; }
+      const recs = [...state.dirtyMembers.values()];
+      setStatus("#rosterStatus", `Saving ${recs.length} members…`);
+      const r = await apiPost({ action: "entity_bulk_upsert", secret: state.secret, sheet: "Members", records: recs });
+      if (r.ok) {
+        state.dirtyMembers.clear();
+        setStatus("#rosterStatus", `Updated ${r.updated} members!`, "ok");
+        await loadAdminBaseData();
+        renderMassEditTable();
+      } else {
+        setStatus("#rosterStatus", r.error, "err");
+      }
+    };
+    $("#exportCsvBtn").onclick = () => {
+      const cols = ["current_name", "rank", "status", "power_level", "current_total_hero_power", "current_kills", "join_date", "notes"];
+      const csv = [cols.join(","), ...state.members.map((m) => cols.map((c) => `"${String(m[c] || "").replace(/"/g, '""')}"`).join(","))].join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      a.download = `RYsE_Members_${todayIso()}.csv`;
+      a.click();
+    };
+    $("#wlAddBtn").onclick = async () => {
+      const name = $("#wlName").value.trim();
+      if (!name) return;
+      await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "WaitingListMembers", record: { name, total_power: $("#wlPower").value.trim(), notes: $("#wlNotes").value.trim(), server: "2254", status: "waiting" } });
+      $("#wlName").value = ""; $("#wlPower").value = ""; $("#wlNotes").value = "";
+      renderRosterAdminTab();
+    };
+
+    // Trains & Hive
+    async function saveSingleTrain(alsoPush) {
+      const rec = {
+        train_date: $("#trDate").value || todayIso(),
+        departure_time: $("#trTime").value.trim() || "20:00",
+        train_name: $("#trName").value.trim() || "RYsE Train",
+        conductor_name: $("#trConductor").value.trim(),
+        vip_name: $("#trVip").value.trim(),
+        roster_type: "scheduled",
+      };
+      const res = await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "TrainRosters", record: rec });
+      let msg = res.ok ? "Train saved!" : res.error;
+      if (res.ok && alsoPush) {
+        const names = [rec.conductor_name, rec.vip_name].filter(Boolean);
+        const subs = liveSubsForTarget("commanders", "", names);
+        const pr = await sendPushToSubs(subs, {
+          title: `🚂 [RYsE] Train Assignment (${rec.train_date})`,
+          body: `Conductor: ${rec.conductor_name || "TBD"} · VIP: ${rec.vip_name || "TBD"} at ${rec.departure_time}`,
+          url: "./#trains",
+          tag: "ryse-train-" + rec.train_date,
+        });
+        msg += ` Push sent to ${pr.sent}/${pr.total} devices.`;
+      }
+      setStatus("#trainStatus", msg, res.ok ? "ok" : "err");
+      renderTrainsAndHiveAdmin();
+    }
+    $("#saveTrainBtn").onclick = () => saveSingleTrain(false);
+    $("#notifyTrainBtn").onclick = () => saveSingleTrain(true);
+    $("#autoGenTrainsBtn").onclick = autoGenerateNextWeekTrains;
+    $("#copyTrainTextBtn").onclick = () => {
+      const txt = state.trains.slice(0, 7).map((t) => `🚂 ${dateOnly(t.train_date)} (${t.departure_time || "20:00"}) — Conductor: ${t.conductor_name || "TBD"} | VIP: ${t.vip_name || "TBD"}`).join("\n");
+      navigator.clipboard?.writeText(txt);
+      setStatus("#trainStatus", "Copied latest 7 trains to clipboard!", "ok");
+    };
+    $("#adminHiveSelect").onchange = () => {
+      const m = state.hiveMaps.find((x) => x.id === $("#adminHiveSelect").value);
+      if (m) loadAdminHiveEditor(m);
+    };
+    $("#saveHiveBtn").onclick = async () => {
+      if (!state.activeHiveMap) return;
+      setStatus("#hiveStatus", "Saving hive map…");
+      const r = await apiPost({
+        action: "entity_upsert", secret: state.secret, sheet: "HiveMaps",
+        record: { id: state.activeHiveMap.id, tiles: JSON.stringify(state.activeHiveTiles) },
+      });
+      setStatus("#hiveStatus", r.ok ? "Hive map saved!" : r.error, r.ok ? "ok" : "err");
+    };
+
+    // Governance
+    $("#vioAddBtn").onclick = async () => {
+      const name = $("#vioMember").value.trim();
+      if (!name) return;
+      const m = state.members.find((x) => normalizeKey(x.current_name) === normalizeKey(name));
+      await apiPost({
+        action: "entity_upsert", secret: state.secret, sheet: "Violations",
+        record: { member_name: m ? m.current_name : name, member_id: m ? m.id : "", violation_type_name: $("#vioType").value, notes: $("#vioNotes").value.trim(), recorded_date: new Date().toISOString() },
+      });
+      $("#vioMember").value = ""; $("#vioNotes").value = "";
+      renderGovTab();
+    };
+    $("#excAddBtn").onclick = async () => {
+      const name = $("#excMember").value.trim();
+      if (!name) return;
+      const m = state.members.find((x) => normalizeKey(x.current_name) === normalizeKey(name));
+      await apiPost({
+        action: "entity_upsert", secret: state.secret, sheet: "ExcusedRecords",
+        record: { member_id: m ? m.id : name, record_type: $("#excType").value, start_date: $("#excStart").value, end_date: $("#excEnd").value, reason: $("#excReason").value.trim() },
+      });
+      $("#excMember").value = ""; $("#excReason").value = "";
+      await loadAdminBaseData();
+      renderGovTab();
+    };
+    $("#hofAddBtn").onclick = async () => {
+      const cmd = $("#hofCommander").value.trim();
+      if (!cmd) return;
+      await apiPost({
+        action: "entity_upsert", secret: state.secret, sheet: "Hall of Fame",
+        record: { Commander: cmd, Event: $("#hofEvent").value.trim() || "MVP", Week: $("#hofWeek").value.trim() || todayIso() },
+      });
+      $("#hofCommander").value = "";
+      await loadAdminBaseData();
+      renderGovTab();
+    };
+    $("#reloadLogBtn").onclick = renderGovTab;
+  }
+
+  async function boot() {
+    wireEvents();
+    if (state.who) $("#adminWhoInput").value = state.who;
+    if (state.secret && getApiUrl()) {
+      await tryUnlock(state.secret, state.who);
+    }
+  }
+
+  boot();
+})();

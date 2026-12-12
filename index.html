@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>[RYsE] Rise of Dominion · Server 2254 HQ</title>
+<meta name="description" content="Headquarters for [RYsE] Rise of Dominion (Server 2254), a Last War: Survival alliance. Roster power tracking, VS performance, donations, events, trains, hive map and member push alerts.">
+<meta name="theme-color" content="#0e1830">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-crest-sm" id="brandCrest" src="assets/crest.png" alt="RYsE crest">
+    <span class="brand-mark" id="brandMark">[RYsE]</span>
+    <span class="brand-sub" id="brandSub">Rise of Dominion · S2254</span>
+  </div>
+  <div class="topbar-right">
+    <span class="data-pill" id="dataPill" title="Data status">LOADING</span>
+    <button class="bell-btn hidden" id="bellBtn" type="button"
+            aria-expanded="false" aria-controls="pushPanel"
+            title="Member push notifications">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M12 2.6a5.6 5.6 0 0 0-5.6 5.6v3.3L5 14.7h14l-1.4-3.2V8.2A5.6 5.6 0 0 0 12 2.6Z"
+              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M10.1 17.4a1.9 1.9 0 0 0 3.8 0" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span class="bell-label hidden" id="bellLabel"></span>
+    </button>
+    <button class="refresh-btn" id="refreshBtn" type="button" title="Refresh alliance data" aria-label="Refresh">↻</button>
+  </div>
+
+  <!-- Username-tied Push Notification Panel -->
+  <div class="push-panel hidden" id="pushPanel" role="dialog" aria-modal="false" aria-labelledby="pushPanelTitle">
+    <h3 class="push-panel-title" id="pushPanelTitle">Member Notifications</h3>
+    <p class="push-panel-body" id="pushPanelBody"></p>
+    <div class="push-user-picker hidden" id="pushUserPicker">
+      <label for="pushUsernameInput">Your Commander Username</label>
+      <input type="search" id="pushUsernameInput" list="pushMemberList"
+             placeholder="Search or type your in-game name…" autocomplete="off" spellcheck="false" style="width:100%;">
+      <datalist id="pushMemberList"></datalist>
+    </div>
+    <p class="status-msg" id="pushPanelStatus"></p>
+    <div class="push-panel-actions" id="pushPanelActions">
+      <button class="push-btn push-btn-go" id="pushEnable" type="button">Turn on</button>
+      <button class="push-btn hidden" id="pushSwitchBtn" type="button">Change username</button>
+      <button class="push-btn" id="pushDismiss" type="button">Close</button>
+    </div>
+  </div>
+</header>
+
+<nav class="nav-bar" id="mainNav" role="tablist" aria-label="HQ sections">
+  <button class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">Overview</button>
+  <button class="nav-tab" data-tab="members" role="tab" aria-selected="false">Members</button>
+  <button class="nav-tab" data-tab="vs" role="tab" aria-selected="false">VS Performance</button>
+  <button class="nav-tab" data-tab="donations" role="tab" aria-selected="false">Donations &amp; Kills</button>
+  <button class="nav-tab" data-tab="events" role="tab" aria-selected="false">Events</button>
+  <button class="nav-tab" data-tab="trains" role="tab" aria-selected="false">Trains</button>
+  <button class="nav-tab" data-tab="hive" role="tab" aria-selected="false">Hive &amp; Reports</button>
+</nav>
+
+<div class="banner banner-error hidden" id="errorBanner"></div>
+<div class="alerts" id="alertBar" role="status" aria-live="polite"></div>
+
+<main id="app">
+
+  <!-- ===================== TAB 1: OVERVIEW ===================== -->
+  <div class="tab-view" id="view-overview">
+    <section class="hero">
+      <div class="hero-head">
+        <img class="crest" id="crestImg" src="assets/crest.png" alt="RYsE 2254 Crest">
+        <div>
+          <p class="eyebrow" id="heroEyebrow">Server 2254 · Last War: Survival</p>
+          <h1 class="hero-title" id="heroTitle">[RYsE] Rise of Dominion</h1>
+          <p class="hero-note" id="heroNote">Loading alliance snapshots…</p>
+        </div>
+      </div>
+
+      <div class="stat-row" id="heroStats"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Alliance Total Power Trajectory</h2>
+          <div class="head-controls">
+            <div class="seg-tabs" id="allianceProject" role="tablist" aria-label="Projection"></div>
+            <label class="proj-custom hidden" id="projCustom">
+              <input type="number" id="projDaysInput" min="1" max="180" step="1" inputmode="numeric" aria-label="Days">
+              <span>d</span>
+            </label>
+            <div class="seg-tabs" id="allianceRange" role="tablist" aria-label="Range"></div>
+          </div>
+        </div>
+        <div class="chart" id="allianceChart"></div>
+        <p class="hint hidden" id="projNote"></p>
+      </div>
+    </section>
+
+    <!-- Active Shoutouts -->
+    <section class="section hidden" id="shoutoutsSection">
+      <div class="section-head">
+        <h2 class="section-title">Shoutouts &amp; Announcements</h2>
+      </div>
+      <div class="callout-list" id="shoutoutList"></div>
+    </section>
+
+    <!-- Highlights Grid (Ashed Dashboard parity) -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">Alliance Highlights</h2>
+      </div>
+      <div class="grid-3" id="highlightsGrid">
+        <div class="panel">
+          <h3 class="panel-label">⚡ Top VS (Latest Week)</h3>
+          <div class="bar-list" id="topVsList"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-label">🏛️ Top Tech Donations</h3>
+          <div class="bar-list" id="topDonList"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-label">💀 Top Kill Leaders</h3>
+          <div class="bar-list" id="topKillsList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Movers -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">Power Movers</h2>
+        <div class="seg-tabs" id="moversRange"></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-label up">▲ Top Gainers</h3>
+          <div class="bar-list" id="gainersList"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-label down">▼ Declining</h3>
+          <div class="bar-list" id="losersList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- New Arrivals -->
+    <section class="section hidden" id="newcomersSection">
+      <div class="section-head"><h2 class="section-title">New Arrivals</h2></div>
+      <div class="panel"><div class="chips" id="newcomersList"></div></div>
+    </section>
+
+    <!-- Hall of Fame -->
+    <section class="section hidden" id="hofSection">
+      <div class="section-head"><h2 class="section-title">Hall of Fame &amp; Commendations</h2></div>
+      <div class="hof-grid" id="hofGrid"></div>
+    </section>
+
+    <!-- Alliance Charter -->
+    <section class="section" id="charterSection">
+      <div class="section-head"><h2 class="section-title">Alliance Charter</h2></div>
+      <div class="panel" id="charterBody"></div>
+    </section>
+  </div>
+
+  <!-- ===================== TAB 2: MEMBERS & DOSSIER ===================== -->
+  <div class="tab-view hidden" id="view-members">
+    <section class="section" style="margin-top:0;">
+      <div class="section-head">
+        <h2 class="section-title">Alliance Roster</h2>
+        <div class="head-controls">
+          <div class="seg-tabs" id="rosterStatusTabs"></div>
+          <div class="seg-tabs" id="rosterRankTabs"></div>
+          <input type="search" id="rosterSearch" placeholder="Search commander…" aria-label="Search commander">
+        </div>
+      </div>
+      <div class="panel table-wrap">
+        <table class="data-table" id="rosterTable">
+          <thead>
+            <tr>
+              <th class="num" data-sort="rankIdx">#</th>
+              <th data-sort="name">Commander</th>
+              <th data-sort="rank">Rank</th>
+              <th class="num" data-sort="power">Power</th>
+              <th class="num" data-sort="d7">Δ 7d</th>
+              <th class="num" data-sort="thp">Hero Power</th>
+              <th class="num" data-sort="kills">Kills</th>
+              <th class="num" data-sort="latestVs">Latest VS</th>
+              <th class="num" data-sort="latestDon">Donations</th>
+              <th>Trend</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="hint">Click any commander row to open their full Dossier below.</p>
+    </section>
+
+    <!-- Commander Dossier -->
+    <section class="section" id="dossierSection">
+      <div class="section-head">
+        <h2 class="section-title">Commander Dossier</h2>
+        <select id="dossierSelect" aria-label="Select commander"></select>
+      </div>
+      <div id="dossierBody" class="panel"></div>
+    </section>
+
+    <!-- Compare Commanders -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">Compare Commanders</h2>
+        <div class="seg-tabs" id="compareMode"></div>
+      </div>
+      <div class="panel">
+        <div class="chips" id="compareChips"></div>
+        <div class="picker-row" style="margin-bottom:12px;">
+          <input type="search" id="compareSearch" list="memberDatalist" placeholder="Add commander (max 6)…">
+          <datalist id="memberDatalist"></datalist>
+          <button type="button" class="btn-ghost" id="compareAdd">Add</button>
+        </div>
+        <div class="legend" id="compareLegend"></div>
+        <div class="chart" id="compareChart"></div>
+      </div>
+    </section>
+
+    <!-- Tier Breakdown -->
+    <section class="section">
+      <div class="section-head"><h2 class="section-title">Rank Tier Breakdown</h2></div>
+      <div class="panel">
+        <div class="tier-bar" id="tierBar"></div>
+        <div class="legend" id="tierLegend"></div>
+        <div class="table-wrap">
+          <table class="data-table" id="tierTable">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th class="num">Members</th>
+                <th class="num">Total Power</th>
+                <th class="num">Avg Power</th>
+                <th class="num">Share</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================== TAB 3: VS PERFORMANCE ===================== -->
+  <div class="tab-view hidden" id="view-vs">
+    <section class="section" style="margin-top:0;">
+      <div class="section-head">
+        <h2 class="section-title">VS Duel Performance</h2>
+        <div class="head-controls">
+          <select id="vsWeekSelect" aria-label="VS Week"></select>
+          <input type="search" id="vsSearch" placeholder="Filter commander…">
+        </div>
+      </div>
+      <div id="vsMetaBanner" class="panel hidden" style="margin-bottom:14px;"></div>
+      <div class="stat-row" id="vsStats"></div>
+      <div class="panel table-wrap">
+        <table class="data-table" id="vsTable">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>Commander</th>
+              <th>Rank</th>
+              <th class="num">Mon</th>
+              <th class="num">Tue</th>
+              <th class="num">Wed</th>
+              <th class="num">Thu</th>
+              <th class="num">Fri</th>
+              <th class="num">Sat</th>
+              <th class="num">Weekly Total</th>
+              <th>Target</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================== TAB 4: DONATIONS & KILLS ===================== -->
+  <div class="tab-view hidden" id="view-donations">
+    <div class="grid-2">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Alliance Tech Donations</h2>
+          <select id="donWeekSelect" aria-label="Donations week"></select>
+        </div>
+        <div class="stat-row" id="donStats"></div>
+        <div class="panel table-wrap">
+          <table class="data-table" id="donTable">
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Commander</th>
+                <th class="num">Amount</th>
+                <th>Date</th>
+                <th>Target</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">Kill Scores</h2>
+          <select id="killDateSelect" aria-label="Kills date"></select>
+        </div>
+        <div class="stat-row" id="killStats"></div>
+        <div class="panel table-wrap">
+          <table class="data-table" id="killTable">
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Commander</th>
+                <th class="num">Total Kills</th>
+                <th class="num">Δ vs Prev</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ===================== TAB 5: EVENTS ===================== -->
+  <div class="tab-view hidden" id="view-events">
+    <div class="section-head">
+      <h2 class="section-title">Alliance Events</h2>
+      <div class="seg-tabs" id="eventsSubTabs">
+        <button class="seg-btn active" data-ev="exercise">Marshall's Guard</button>
+        <button class="seg-btn" data-ev="desert_storm">Desert Storm</button>
+        <button class="seg-btn" data-ev="zombie_siege">Zombie Siege</button>
+      </div>
+    </div>
+
+    <div id="ev-exercise">
+      <div class="head-controls" style="margin-bottom:12px;">
+        <select id="exEventSelect" aria-label="Exercise date"></select>
+      </div>
+      <div class="stat-row" id="exStats"></div>
+      <div class="panel table-wrap">
+        <table class="data-table" id="exTable">
+          <thead><tr><th class="num">Rank</th><th>Commander</th><th class="num">Damage Score</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="ev-desert_storm" class="hidden">
+      <div class="head-controls" style="margin-bottom:12px;">
+        <select id="dsEventSelect" aria-label="Desert Storm date"></select>
+      </div>
+      <div class="stat-row" id="dsStats"></div>
+      <div class="grid-2">
+        <div class="panel table-wrap">
+          <h3 class="panel-label">Team &amp; Player Scores</h3>
+          <table class="data-table" id="dsScoreTable">
+            <thead><tr><th>Team</th><th>Commander</th><th class="num">Score</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="panel table-wrap">
+          <h3 class="panel-label">Map / Zone Assignments</h3>
+          <table class="data-table" id="dsMapTable">
+            <thead><tr><th>Team</th><th>Phase</th><th>Zone</th><th>Commander</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="ev-zombie_siege" class="hidden">
+      <div class="head-controls" style="margin-bottom:12px;">
+        <select id="zsEventSelect" aria-label="Zombie Siege date"></select>
+      </div>
+      <div class="stat-row" id="zsStats"></div>
+      <div class="panel table-wrap">
+        <table class="data-table" id="zsTable">
+          <thead><tr><th class="num">Rank</th><th>Commander</th><th class="num">Waves</th><th>Perfect</th><th class="num">Power</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== TAB 6: TRAINS ===================== -->
+  <div class="tab-view hidden" id="view-trains">
+    <section class="section" style="margin-top:0;">
+      <div class="section-head">
+        <h2 class="section-title">Alliance Train Schedule</h2>
+      </div>
+      <div class="train-grid" id="trainGrid"></div>
+    </section>
+  </div>
+
+  <!-- ===================== TAB 7: HIVE & REPORTS ===================== -->
+  <div class="tab-view hidden" id="view-hive">
+    <section class="section" style="margin-top:0;">
+      <div class="section-head">
+        <h2 class="section-title">Alliance Hive Maps</h2>
+        <select id="hiveMapSelect" aria-label="Select Hive Map"></select>
+      </div>
+      <div class="panel">
+        <p class="hint" id="hiveMapDesc" style="margin-top:0;margin-bottom:10px;"></p>
+        <div class="hive-wrap" id="hiveMapWrap"></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2 class="section-title">Weekly Reports Archive</h2></div>
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-label">Weekly Alliance Reports</h3>
+          <div id="weeklyAllianceReports"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-label">Weekly VS Reports</h3>
+          <div id="weeklyVsReports"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+</main>
+
+<footer class="footer">
+  <div>
+    <span class="brand-mark small">[RYsE]</span>
+    <span id="footerTagline"> · Rise of Dominion · Server 2254</span>
+  </div>
+  <div><span id="footerMotto"></span></div>
+</footer>
+
+<!-- API Setup Dialog (?setup) -->
+<dialog id="settingsDialog" class="settings">
+  <form method="dialog">
+    <h2 style="margin-top:0;font-family:var(--font-display);color:var(--gold);">API Data Source</h2>
+    <p class="hint" style="margin-bottom:12px;">
+      Paste the Google Apps Script <strong>Web App URL</strong> (saved in this browser only).
+    </p>
+    <label class="field">
+      <span>Apps Script Web App URL</span>
+      <input type="url" id="apiInput" placeholder="https://script.google.com/macros/s/…/exec" spellcheck="false">
+    </label>
+    <p class="status-msg" id="settingsStatus"></p>
+    <div class="picker-row">
+      <button type="button" class="btn-primary" id="testSaveBtn">Test &amp; Save</button>
+      <button type="button" class="btn-ghost" id="resetApiBtn">Reset to Default</button>
+      <button value="cancel" class="btn-ghost">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="chart-tip hidden" id="chartTip" role="status"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

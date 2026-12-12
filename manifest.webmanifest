@@ -1,0 +1,14 @@
+{
+  "name": "[RYsE] Rise of Dominion · HQ",
+  "short_name": "RYsE HQ",
+  "description": "Alliance Headquarters for [RYsE] Rise of Dominion (Server 2254) — Last War: Survival.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070c18",
+  "theme_color": "#0e1830",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
