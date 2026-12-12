@@ -105,6 +105,24 @@
     return { R5: 5, R4: 4, R3: 3, R2: 2, R1: 1 }[String(r || "").toUpperCase()] || 0;
   }
 
+  function avatarHtml(name, large = false) {
+    const clean = String(name || "?").trim();
+    const chars = [...clean.replace(/^\[[^\]]+\]\s*/, "")];
+    const initials = (chars.slice(0, 2).join("") || "?").toUpperCase();
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    const palettes = [
+      ["#2563eb", "#4f46e5"],
+      ["#b45309", "#f59e0b"],
+      ["#0f766e", "#10b981"],
+      ["#7c3aed", "#ec4899"],
+      ["#0284c7", "#38bdf8"],
+      ["#be123c", "#f43f5e"],
+    ];
+    const [c1, c2] = palettes[Math.abs(hash) % palettes.length];
+    return `<span class="cmd-avatar${large ? " lg" : ""}" style="background:linear-gradient(135deg,${c1},${c2})">${esc(initials)}</span>`;
+  }
+
   function getApiUrl() {
     const q = new URLSearchParams(location.search);
     if (q.get("api")) {
@@ -608,7 +626,7 @@
     el.innerHTML = items.map((x) => {
       const pct = Math.max(4, Math.round((Math.abs(x.val) / max) * 100));
       return `<div class="bar-row" data-open-member="${esc(x.id || "")}" data-open-name="${esc(x.name)}">
-        <span class="bar-name">${esc(x.name)}</span>
+        <span class="bar-name">${avatarHtml(x.name)}<span>${esc(x.name)}</span></span>
         <span class="bar-val ${x.cls || ""}">${esc(x.label)}</span>
         <div class="bar-track"><div class="bar-fill ${x.cls || ""}" style="width:${pct}%"></div></div>
       </div>`;
@@ -677,7 +695,7 @@
       return `
       <tr class="clickable" data-open-member="${esc(m.id)}"${noteTip}>
         <td class="num muted">${idx + 1}</td>
-        <td><strong>${esc(m.current_name)}</strong>${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</td>
+        <td><span class="cmd-cell">${avatarHtml(m.current_name)}<span><strong>${esc(m.current_name)}</strong>${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</span></span></td>
         <td><span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span></td>
         <td class="muted" style="font-size:12.5px;white-space:nowrap;">${locTz ? esc(locTz) : "—"}</td>
         <td class="num">${fmtCompact(m.powerNum)}</td>
@@ -713,19 +731,22 @@
 
     el.innerHTML = `
       <div class="panel-head">
-        <div>
-          <h3 style="margin:0;font-family:var(--font-display);font-size:20px;color:var(--gold-bright);">
-            ${esc(m.current_name)} <span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span>
-          </h3>
-          <p class="hint" style="margin:4px 0 0;">
-            Status: <strong>${esc(m.statusNorm)}</strong>
-            ${m.location ? ` · 📍 ${esc(m.location)}` : ""}
-            ${m.timezone ? ` · 🕒 ${esc(m.timezone)}${localTimeStr ? " (" + esc(localTimeStr) + ")" : ""}` : ""}
-            ${m.join_date ? ` · Joined ${esc(dateOnly(m.join_date))}` : ""}
-            ${prevNames.length ? ` · Prev names: ${esc(prevNames.join(", "))}` : ""}
-            ${m.profession ? ` · ${esc(m.profession)}` : ""}
-          </p>
-          ${m.notes ? `<p style="margin:8px 0 0;padding:8px 11px;border-radius:8px;background:var(--bg-2);border:1px solid var(--border);font-size:13px;">📝 <strong>Notes:</strong> ${esc(m.notes)}</p>` : ""}
+        <div style="display:flex;align-items:flex-start;gap:14px;">
+          ${avatarHtml(m.current_name, true)}
+          <div>
+            <h3 style="margin:0;font-family:var(--font-display);font-size:21px;color:#fff;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${esc(m.current_name)} <span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span>
+            </h3>
+            <p class="hint" style="margin:5px 0 0;">
+              Status: <strong>${esc(m.statusNorm)}</strong>
+              ${m.location ? ` · 📍 ${esc(m.location)}` : ""}
+              ${m.timezone ? ` · 🕒 ${esc(m.timezone)}${localTimeStr ? " (" + esc(localTimeStr) + ")" : ""}` : ""}
+              ${m.join_date ? ` · Joined ${esc(dateOnly(m.join_date))}` : ""}
+              ${prevNames.length ? ` · Prev names: ${esc(prevNames.join(", "))}` : ""}
+              ${m.profession ? ` · ${esc(m.profession)}` : ""}
+            </p>
+            ${m.notes ? `<p style="margin:9px 0 0;padding:9px 12px;border-radius:10px;background:rgba(5,8,17,0.65);border:1px solid var(--border);font-size:13px;">📝 <strong>Notes:</strong> ${esc(m.notes)}</p>` : ""}
+          </div>
         </div>
         <button type="button" class="btn-ghost btn-sm" id="addDossierToCompare">+ Compare</button>
       </div>
@@ -1698,7 +1719,7 @@
       try {
         localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), boot, ph }));
       } catch {}
-      setPill("live", "● LIVE");
+      setPill("live", "LIVE");
       renderOverview();
       if (state.tab !== "overview") switchTab(state.tab);
     } catch (err) {
