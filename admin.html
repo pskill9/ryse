@@ -301,6 +301,27 @@
               <select id="newMemStatus"><option value="active">active</option><option value="former">former</option></select>
             </label>
           </div>
+          <div class="admin-row">
+            <label class="field"><span>Location</span><input type="text" id="newMemLocation" placeholder="e.g. USA, Canada, UK, Korea"></label>
+            <label class="field"><span>Timezone</span><input type="text" id="newMemTimezone" list="tzSuggestions" placeholder="e.g. America/Denver or UTC-7"></label>
+            <label class="field"><span>Notes</span><input type="text" id="newMemNotes" placeholder="Optional notes…"></label>
+          </div>
+          <datalist id="tzSuggestions">
+            <option value="America/Los_Angeles">
+            <option value="America/Denver">
+            <option value="America/Chicago">
+            <option value="America/New_York">
+            <option value="America/Toronto">
+            <option value="Europe/London">
+            <option value="Europe/Berlin">
+            <option value="Asia/Dubai">
+            <option value="Asia/Kolkata">
+            <option value="Asia/Singapore">
+            <option value="Asia/Seoul">
+            <option value="Asia/Tokyo">
+            <option value="Australia/Sydney">
+            <option value="UTC">
+          </datalist>
           <button type="button" class="btn-primary btn-sm" id="addMemberBtn">+ Add Member</button>
           <span class="status-msg" id="rosterStatus" style="margin-left:10px;"></span>
         </div>
@@ -312,10 +333,12 @@
                 <th>Commander</th>
                 <th>Rank</th>
                 <th>Status</th>
+                <th>Location</th>
+                <th>Timezone</th>
+                <th>Notes</th>
                 <th>Power</th>
                 <th>THP</th>
                 <th>Kills</th>
-                <th>Notes</th>
               </tr>
             </thead>
             <tbody></tbody>

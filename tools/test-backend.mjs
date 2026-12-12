@@ -346,12 +346,28 @@ test("Phone OCR sync APIs (sync_members, sync_kills, sync_thp, sync_vs, sync_don
     secret: "s1",
     date: "2026-12-12",
     members: [
-      { name: "Brattus", rank: "R4", power_level: "155.2M" },
+      { name: "Brattus", rank: "R4", power_level: "155.2M", location: "USA", timezone: "UTC-7", notes: "Rally lead" },
       { name: "Salvotheless", rank: "R3", power_level: "110.5M" },
     ],
   });
   assert.strictEqual(sm.ok, true);
   assert.strictEqual(sm.members.inserted, 2);
+
+  // Test update_member API for location, timezone & notes by name
+  const um = h.POST({
+    action: "update_member",
+    secret: "s1",
+    name: "Salvotheless",
+    location: "Canada",
+    timezone: "America/Toronto",
+    notes: "Active evening VS",
+  });
+  assert.strictEqual(um.ok, true);
+  const bootCheck = h.GET({ action: "bootstrap" });
+  const salvo = bootCheck.members.find((m) => m.current_name === "Salvotheless");
+  assert.strictEqual(salvo.location, "Canada");
+  assert.strictEqual(salvo.timezone, "America/Toronto");
+  assert.strictEqual(salvo.notes, "Active evening VS");
 
   const sk = h.POST({
     action: "sync_kills",

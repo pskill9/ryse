@@ -137,6 +137,7 @@ function doPost(e) {
 
     // High-level Phone OCR / Ashed-compatible sync APIs
     if (action === 'sync_members') return jsonResponse(syncMembers(ss, params));
+    if (action === 'update_member') return jsonResponse(updateMember(ss, params));
     if (action === 'sync_kills') return jsonResponse(syncKills(ss, params));
     if (action === 'sync_thp') return jsonResponse(syncThp(ss, params));
     if (action === 'sync_vs') return jsonResponse(syncVs(ss, params));
@@ -1566,6 +1567,10 @@ function syncMembers(ss, params) {
     if (item.current_total_hero_power !== undefined) rec.current_total_hero_power = item.current_total_hero_power;
     if (item.current_kills !== undefined) rec.current_kills = item.current_kills;
     if (item.level !== undefined) rec.level = item.level;
+    if (item.location !== undefined) rec.location = String(item.location);
+    if (item.timezone !== undefined) rec.timezone = String(item.timezone);
+    if (item.notes !== undefined) rec.notes = String(item.notes);
+    if (item.profession !== undefined) rec.profession = String(item.profession);
     if (!match) rec.join_date = date;
 
     memberUpserts.push(rec);
@@ -1598,6 +1603,41 @@ function syncMembers(ss, params) {
   );
 
   return { ok: true, date: date, members: mRes, powerHistory: pRes };
+}
+
+/**
+ * Convenience admin API to update a single member's profile fields
+ * (location, timezone, notes, rank, status, power_level, profession, etc.)
+ * by either `id` or `name` / `current_name`.
+ */
+function updateMember(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var id = String(params.id || params.member_id || '').trim();
+  var name = String(params.name || params.current_name || '').trim();
+  if (!id && !name) return { ok: false, error: 'id or name is required' };
+
+  var matched = resolveMemberRecord(ss, name, id);
+  if (!matched && !params.createIfMissing) {
+    return { ok: false, error: 'member not found: ' + (name || id) };
+  }
+
+  var rec = { id: matched ? String(matched.id) : (id || makeId('m')) };
+  if (!matched && name) {
+    rec.current_name = name;
+    rec.status = params.status || 'active';
+    rec.rank = params.rank || 'R1';
+    rec.join_date = todayIso(ss);
+  }
+  var allowed = [
+    'current_name', 'rank', 'status', 'power_level', 'current_total_hero_power',
+    'current_kills', 'location', 'timezone', 'notes', 'profession', 'level'
+  ];
+  for (var i = 0; i < allowed.length; i++) {
+    var k = allowed[i];
+    if (params[k] !== undefined) rec[k] = params[k];
+  }
+  var res = entityUpsert(ss, { secret: params.secret, sheet: 'Members', record: rec });
+  return { ok: true, id: rec.id, member: rec, result: res };
 }
 
 function syncKills(ss, params) {

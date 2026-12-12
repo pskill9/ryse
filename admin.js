@@ -893,7 +893,7 @@
   function renderMassEditTable() {
     const q = normalizeKey($("#adminRosterSearch").value);
     const list = state.members
-      .filter((m) => !q || normalizeKey(m.current_name).includes(q))
+      .filter((m) => !q || normalizeKey([m.current_name, m.location, m.timezone, m.notes].filter(Boolean).join(" ")).includes(q))
       .sort((a, b) => {
         const sa = String(a.status).toLowerCase() === "active" ? 0 : 1;
         const sb = String(b.status).toLowerCase() === "active" ? 0 : 1;
@@ -914,10 +914,12 @@
             ${["active", "inactive", "visitor", "former"].map((s) => `<option ${String(m.status).toLowerCase() === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
         </td>
-        <td><input type="text" data-field="power_level" value="${esc(m.power_level || "")}" style="width:92px;"></td>
-        <td><input type="text" data-field="current_total_hero_power" value="${esc(m.current_total_hero_power || "")}" style="width:92px;"></td>
-        <td><input type="text" data-field="current_kills" value="${esc(m.current_kills || "")}" style="width:92px;"></td>
-        <td><input type="text" data-field="notes" value="${esc(m.notes || "")}" style="width:150px;"></td>
+        <td><input type="text" data-field="location" value="${esc(m.location || "")}" placeholder="Location" style="width:115px;"></td>
+        <td><input type="text" data-field="timezone" list="tzSuggestions" value="${esc(m.timezone || "")}" placeholder="Timezone" style="width:130px;"></td>
+        <td><input type="text" data-field="notes" value="${esc(m.notes || "")}" placeholder="Notes…" style="width:165px;"></td>
+        <td><input type="text" data-field="power_level" value="${esc(m.power_level || "")}" style="width:88px;"></td>
+        <td><input type="text" data-field="current_total_hero_power" value="${esc(m.current_total_hero_power || "")}" style="width:88px;"></td>
+        <td><input type="text" data-field="current_kills" value="${esc(m.current_kills || "")}" style="width:88px;"></td>
       </tr>`).join("");
 
     tbody.onchange = (e) => {
@@ -1196,10 +1198,22 @@
       if (!name) return;
       const r = await apiPost({
         action: "entity_upsert", secret: state.secret, sheet: "Members",
-        record: { current_name: name, rank: $("#newMemRank").value, power_level: $("#newMemPower").value.trim(), status: $("#newMemStatus").value, join_date: todayIso() },
+        record: {
+          current_name: name,
+          rank: $("#newMemRank").value,
+          power_level: $("#newMemPower").value.trim(),
+          status: $("#newMemStatus").value,
+          location: $("#newMemLocation").value.trim(),
+          timezone: $("#newMemTimezone").value.trim(),
+          notes: $("#newMemNotes").value.trim(),
+          join_date: todayIso(),
+        },
       });
       setStatus("#rosterStatus", r.ok ? `Added ${name}!` : r.error, r.ok ? "ok" : "err");
       $("#newMemName").value = "";
+      $("#newMemLocation").value = "";
+      $("#newMemTimezone").value = "";
+      $("#newMemNotes").value = "";
       await loadAdminBaseData();
       renderMassEditTable();
     };
@@ -1218,7 +1232,7 @@
       }
     };
     $("#exportCsvBtn").onclick = () => {
-      const cols = ["current_name", "rank", "status", "power_level", "current_total_hero_power", "current_kills", "join_date", "notes"];
+      const cols = ["current_name", "rank", "status", "location", "timezone", "notes", "power_level", "current_total_hero_power", "current_kills", "join_date"];
       const csv = [cols.join(","), ...state.members.map((m) => cols.map((c) => `"${String(m[c] || "").replace(/"/g, '""')}"`).join(","))].join("\n");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));

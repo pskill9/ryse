@@ -648,7 +648,10 @@
     let rows = state.members.filter((m) => {
       if (state.rosterStatus !== "all" && m.statusNorm !== state.rosterStatus) return false;
       if (state.rosterRank !== "all" && m.rankNorm !== state.rosterRank) return false;
-      if (q && !normalizeKey(m.current_name).includes(q)) return false;
+      if (q) {
+        const hay = normalizeKey([m.current_name, m.location, m.timezone, m.notes].filter(Boolean).join(" "));
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
 
@@ -657,17 +660,26 @@
     rows.sort((a, b) => {
       if (key === "name") return mul * a.current_name.localeCompare(b.current_name);
       if (key === "rank") return mul * (rankOrder(a.rankNorm) - rankOrder(b.rankNorm));
+      if (key === "location") {
+        const la = [a.location, a.timezone].filter(Boolean).join(" ");
+        const lb = [b.location, b.timezone].filter(Boolean).join(" ");
+        return mul * la.localeCompare(lb);
+      }
       const map = { power: "powerNum", d7: "d7", thp: "thpNum", kills: "killsNum", latestVs: "latestVs", latestDon: "latestDon", rankIdx: "powerNum" };
       const f = map[key] || "powerNum";
       return mul * ((a[f] || 0) - (b[f] || 0));
     });
 
     const tbody = $("#rosterTable tbody");
-    tbody.innerHTML = rows.map((m, idx) => `
-      <tr class="clickable" data-open-member="${esc(m.id)}">
+    tbody.innerHTML = rows.map((m, idx) => {
+      const locTz = [m.location, m.timezone].filter(Boolean).join(" · ");
+      const noteTip = m.notes ? ` title="${esc(m.notes)}"` : "";
+      return `
+      <tr class="clickable" data-open-member="${esc(m.id)}"${noteTip}>
         <td class="num muted">${idx + 1}</td>
-        <td><strong>${esc(m.current_name)}</strong>${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</td>
+        <td><strong>${esc(m.current_name)}</strong>${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</td>
         <td><span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span></td>
+        <td class="muted" style="font-size:12.5px;white-space:nowrap;">${locTz ? esc(locTz) : "—"}</td>
         <td class="num">${fmtCompact(m.powerNum)}</td>
         <td class="num ${m.d7 > 0 ? "up" : m.d7 < 0 ? "down" : "muted"}">${fmtDelta(m.d7)}</td>
         <td class="num">${m.thpNum ? fmtCompact(m.thpNum) : "—"}</td>
@@ -676,7 +688,8 @@
         <td class="num">${m.latestDon ? fmtNum(m.latestDon) : "—"}</td>
         <td>${renderSparkline(m.series)}</td>
       </tr>
-    `).join("") || `<tr><td colspan="10" class="muted" style="text-align:center;">No matching commanders.</td></tr>`;
+    `;
+    }).join("") || `<tr><td colspan="11" class="muted" style="text-align:center;">No matching commanders.</td></tr>`;
   }
 
   function renderDossier() {
@@ -691,6 +704,13 @@
     let prevNames = [];
     try { prevNames = JSON.parse(m.previous_names || "[]"); } catch {}
 
+    let localTimeStr = "";
+    if (m.timezone) {
+      try {
+        localTimeStr = new Intl.DateTimeFormat("en-US", { timeZone: m.timezone, hour: "2-digit", minute: "2-digit", weekday: "short" }).format(new Date());
+      } catch {}
+    }
+
     el.innerHTML = `
       <div class="panel-head">
         <div>
@@ -699,10 +719,13 @@
           </h3>
           <p class="hint" style="margin:4px 0 0;">
             Status: <strong>${esc(m.statusNorm)}</strong>
+            ${m.location ? ` · 📍 ${esc(m.location)}` : ""}
+            ${m.timezone ? ` · 🕒 ${esc(m.timezone)}${localTimeStr ? " (" + esc(localTimeStr) + ")" : ""}` : ""}
             ${m.join_date ? ` · Joined ${esc(dateOnly(m.join_date))}` : ""}
             ${prevNames.length ? ` · Prev names: ${esc(prevNames.join(", "))}` : ""}
             ${m.profession ? ` · ${esc(m.profession)}` : ""}
           </p>
+          ${m.notes ? `<p style="margin:8px 0 0;padding:8px 11px;border-radius:8px;background:var(--bg-2);border:1px solid var(--border);font-size:13px;">📝 <strong>Notes:</strong> ${esc(m.notes)}</p>` : ""}
         </div>
         <button type="button" class="btn-ghost btn-sm" id="addDossierToCompare">+ Compare</button>
       </div>

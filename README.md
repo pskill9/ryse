@@ -40,7 +40,8 @@ node tools/mock-api.mjs
 
 All write/sync endpoints accept JSON body with `"secret": "<ADMIN_SECRET>"`:
 
-- `sync_members`: `{ action, secret, date, members: [{ name, rank, power_level, status? }] }`
+- `sync_members`: `{ action, secret, date, members: [{ name, rank, power_level, status?, location?, timezone?, notes? }] }`
+- `update_member`: `{ action, secret, id? | name?, location?, timezone?, notes?, rank?, status?, power_level?, profession? }`
 - `sync_kills`: `{ action, secret, date, entries: [{ member_name, score }] }`
 - `sync_thp`: `{ action, secret, date, entries: [{ member_name, total_hero_power }] }`
 - `sync_vs`: `{ action, secret, date, competition_id?, entries: [{ member_name, score }] }`
