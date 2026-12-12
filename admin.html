@@ -29,6 +29,7 @@
 <nav class="nav-bar hidden" id="adminNav" role="tablist">
   <button class="nav-tab active" data-atab="alerts">⚡ Alerts &amp; Shoutouts</button>
   <button class="nav-tab" data-atab="push">🔔 Push Subscribers</button>
+  <button class="nav-tab" data-atab="vacations">🏖️ Vacations</button>
   <button class="nav-tab" data-atab="ocr">📱 Phone OCR Import</button>
   <button class="nav-tab" data-atab="roster">👥 Roster &amp; Mass Edit</button>
   <button class="nav-tab" data-atab="trains">🚂 Trains &amp; Hive</button>
@@ -209,6 +210,95 @@
           <strong>Delete</strong> permanently removes the device from Google Sheets.
           <strong>Ping</strong> sends a direct push notification to just that commander.
         </p>
+      </section>
+    </div>
+
+    <!-- ============ TAB 2B: VACATIONS & EXEMPTIONS ============ -->
+    <div class="atab-view hidden" id="aview-vacations">
+      <section class="section" style="margin-top:0;">
+        <div class="section-head">
+          <h2 class="section-title">🏖️ Member Vacations &amp; Minimum Exemptions</h2>
+          <button type="button" class="btn-ghost btn-sm" id="reloadVacBtn">Reload</button>
+        </div>
+        <div class="stat-row" id="vacStats"></div>
+
+        <div class="panel" style="margin-bottom:16px;">
+          <h3 class="panel-label">Add Vacation / Exemption</h3>
+          <div class="admin-row">
+            <label class="field">
+              <span>Commander</span>
+              <input type="text" id="vacMember" list="adminMemberList" placeholder="Search active commander…">
+            </label>
+            <label class="field">
+              <span>Exempt From</span>
+              <select id="vacType">
+                <option value="all" selected>All Minimums (VS + Donations + Events)</option>
+                <option value="vs">VS Minimum Only (43M)</option>
+                <option value="donations">Donations Minimum Only (30K)</option>
+                <option value="events">Events Only</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Start Date</span>
+              <input type="date" id="vacStart">
+            </label>
+            <label class="field">
+              <span>End Date</span>
+              <input type="date" id="vacEnd">
+            </label>
+          </div>
+          <div class="admin-row">
+            <label class="field">
+              <span>Reason / Note</span>
+              <input type="text" id="vacReason" placeholder="e.g. Vacation, Work Travel, Family, Medical">
+            </label>
+            <div class="field">
+              <span>Quick Duration (from Start Date)</span>
+              <div class="picker-row">
+                <button type="button" class="btn-ghost btn-sm" data-vac-days="3">+3 Days</button>
+                <button type="button" class="btn-ghost btn-sm" data-vac-days="7">+1 Week</button>
+                <button type="button" class="btn-ghost btn-sm" data-vac-days="14">+2 Weeks</button>
+              </div>
+            </div>
+          </div>
+          <div class="picker-row">
+            <button type="button" class="btn-primary" id="vacAddBtn">🏖️ Save Vacation / Exemption</button>
+          </div>
+          <p class="status-msg" id="vacStatus"></p>
+        </div>
+
+        <div class="panel table-wrap" style="margin-bottom:16px;">
+          <h3 class="panel-label">Active &amp; Upcoming Vacations</h3>
+          <table class="data-table" id="vacActiveTable">
+            <thead>
+              <tr>
+                <th>Commander</th>
+                <th>Status</th>
+                <th>Exempt From</th>
+                <th>Dates</th>
+                <th>Reason</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="panel table-wrap">
+          <h3 class="panel-label">Past Vacations &amp; Exemptions</h3>
+          <table class="data-table" id="vacPastTable">
+            <thead>
+              <tr>
+                <th>Commander</th>
+                <th>Exempt From</th>
+                <th>Dates</th>
+                <th>Reason</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </section>
     </div>
 
@@ -475,7 +565,10 @@
 
 <footer class="footer">
   <div><span class="brand-mark small">[RYsE]</span> <span>Admin Console · Server 2254</span></div>
-  <div><a href="index.html" style="color:var(--cyan);text-decoration:none;">← Return to Public HQ</a></div>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;">
+    <a href="features.html" style="color:var(--gold-bright);text-decoration:none;font-weight:600;">📖 Features &amp; Push Guide</a>
+    <a href="index.html" style="color:var(--cyan);text-decoration:none;">← Return to Public HQ</a>
+  </div>
 </footer>
 
 <script src="config.js"></script>

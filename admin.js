@@ -675,6 +675,100 @@
     };
   }
 
+  // ---------------- TAB 2B: VACATIONS & EXEMPTIONS ----------------
+
+  function renderVacationsAdminTab() {
+    const today = todayIso();
+    const list = (state.excused || []).slice().sort((a, b) =>
+      dateOnly(b.start_date || b.period_date).localeCompare(dateOnly(a.start_date || a.period_date))
+    );
+
+    const activeOrUpcoming = [];
+    const past = [];
+    let activeNowCnt = 0;
+
+    for (const v of list) {
+      const s = dateOnly(v.start_date || v.period_date);
+      const e = dateOnly(v.end_date || v.period_date || v.start_date);
+      if (e && e >= today) {
+        if (s <= today) activeNowCnt++;
+        activeOrUpcoming.push({ ...v, s, e, isNow: s <= today });
+      } else {
+        past.push({ ...v, s, e });
+      }
+    }
+
+    $("#vacStats").innerHTML = `
+      <div class="stat-card gold"><div class="stat-label">Currently Away</div><div class="stat-val">${activeNowCnt}</div></div>
+      <div class="stat-card"><div class="stat-label">Upcoming Scheduled</div><div class="stat-val">${activeOrUpcoming.length - activeNowCnt}</div></div>
+      <div class="stat-card"><div class="stat-label">Total Logged</div><div class="stat-val">${list.length}</div></div>
+    `;
+
+    const scopeLabel = (rt) => {
+      const k = String(rt || "all").toLowerCase();
+      if (k === "all" || k === "vacation") return "ALL MINIMUMS";
+      if (k === "vs") return "VS ONLY";
+      if (k === "donations") return "DONATIONS ONLY";
+      return k.toUpperCase();
+    };
+
+    const nameOf = (mid) => {
+      const m = state.members.find((x) => String(x.id) === String(mid));
+      return m ? m.current_name : String(mid || "Unknown");
+    };
+
+    $("#vacActiveTable tbody").innerHTML = activeOrUpcoming.map((v) => {
+      const name = nameOf(v.member_id);
+      return `<tr>
+        <td><span class="cmd-cell">${avatarHtml(name, "sm")}<strong>${esc(name)}</strong></span></td>
+        <td><span class="pill-tag ${v.isNow ? "pill-excused" : "pill-info"}">${v.isNow ? "🏖️ ACTIVE NOW" : "UPCOMING"}</span></td>
+        <td><span class="pill-tag pill-pass">${esc(scopeLabel(v.record_type))}</span></td>
+        <td class="mono">${esc(v.s)} → ${esc(v.e)}</td>
+        <td>${esc(v.reason || "Vacation")}</td>
+        <td>
+          <div class="picker-row">
+            ${v.isNow ? `<button type="button" class="btn-ghost btn-sm" data-end-vac="${esc(v.id)}">End Today</button>` : ""}
+            <button type="button" class="btn-danger btn-sm" data-del-vac="${esc(v.id)}">Delete</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="6" class="muted" style="text-align:center;">No active or upcoming vacations scheduled.</td></tr>`;
+
+    $("#vacPastTable tbody").innerHTML = past.map((v) => {
+      const name = nameOf(v.member_id);
+      return `<tr>
+        <td><span class="cmd-cell">${avatarHtml(name, "sm")}<strong>${esc(name)}</strong></span></td>
+        <td><span class="pill-tag pill-info">${esc(scopeLabel(v.record_type))}</span></td>
+        <td class="mono muted">${esc(v.s)} → ${esc(v.e)}</td>
+        <td class="muted">${esc(v.reason || "—")}</td>
+        <td><button type="button" class="btn-danger btn-sm" data-del-vac="${esc(v.id)}">Delete</button></td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="5" class="muted" style="text-align:center;">No past vacation records.</td></tr>`;
+
+    const handleVacClick = async (e) => {
+      const endBtn = e.target.closest("[data-end-vac]");
+      if (endBtn) {
+        endBtn.disabled = true;
+        const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "ExcusedRecords", record: { id: endBtn.dataset.endVac, end_date: yest } });
+        setStatus("#vacStatus", "Vacation marked ended.", "ok");
+        await loadAdminBaseData();
+        renderVacationsAdminTab();
+      }
+      const delBtn = e.target.closest("[data-del-vac]");
+      if (delBtn) {
+        if (!confirm("Delete this vacation / exemption record?")) return;
+        delBtn.disabled = true;
+        await apiPost({ action: "entity_delete", secret: state.secret, sheet: "ExcusedRecords", id: delBtn.dataset.delVac });
+        setStatus("#vacStatus", "Vacation record deleted.", "ok");
+        await loadAdminBaseData();
+        renderVacationsAdminTab();
+      }
+    };
+    $("#vacActiveTable tbody").onclick = handleVacClick;
+    $("#vacPastTable tbody").onclick = handleVacClick;
+  }
+
   // ---------------- TAB 3: PHONE OCR SMART PASTE ----------------
 
   function parseOcrText() {
@@ -1140,6 +1234,7 @@
     $$(".atab-view").forEach((v) => v.classList.toggle("hidden", v.id !== "aview-" + tab));
 
     if (tab === "push") reloadPushSubscribers();
+    if (tab === "vacations") renderVacationsAdminTab();
     if (tab === "roster") renderRosterAdminTab();
     if (tab === "trains") renderTrainsAndHiveAdmin();
     if (tab === "gov") renderGovTab();
@@ -1150,6 +1245,8 @@
     $("#trDate").value = todayIso();
     $("#excStart").value = todayIso();
     $("#excEnd").value = todayIso();
+    $("#vacStart").value = todayIso();
+    $("#vacEnd").value = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 
     $("#unlockBtn").onclick = () => tryUnlock($("#pwInput").value.trim(), $("#adminWhoInput").value.trim());
     $("#pwInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#unlockBtn").click(); });
@@ -1208,6 +1305,51 @@
       setStatus("#pushSubStatus", res.ok ? `Pruned ${res.pruned} subscriptions (${(res.usernames || []).join(", ") || "none"}).` : res.error, res.ok ? "ok" : "err");
       await reloadPushSubscribers();
     };
+
+    // Vacations tab handlers
+    $$("[data-vac-days]").forEach((btn) => {
+      btn.onclick = () => {
+        const start = $("#vacStart").value || todayIso();
+        const d = new Date(start + "T12:00:00Z");
+        d.setUTCDate(d.getUTCDate() + Number(btn.dataset.vacDays));
+        $("#vacEnd").value = d.toISOString().slice(0, 10);
+      };
+    });
+    $("#vacAddBtn").onclick = async () => {
+      const name = $("#vacMember").value.trim();
+      if (!name) { setStatus("#vacStatus", "Select a commander first.", "err"); return; }
+      const m = state.members.find((x) => normalizeKey(x.current_name) === normalizeKey(name));
+      const start = $("#vacStart").value || todayIso();
+      const end = $("#vacEnd").value || start;
+      $("#vacAddBtn").disabled = true;
+      setStatus("#vacStatus", "Saving vacation exemption…");
+      try {
+        const r = await apiPost({
+          action: "entity_upsert",
+          secret: state.secret,
+          sheet: "ExcusedRecords",
+          record: {
+            member_id: m ? m.id : name,
+            record_type: $("#vacType").value || "all",
+            start_date: start,
+            end_date: end,
+            reason: $("#vacReason").value.trim() || "Vacation",
+            created_by: state.who || "admin",
+          },
+        });
+        if (!r || !r.ok) throw new Error((r && r.error) || "Failed to save");
+        $("#vacMember").value = "";
+        $("#vacReason").value = "";
+        setStatus("#vacStatus", `Saved vacation exemption for ${m ? m.current_name : name} (${start} → ${end})!`, "ok");
+        await loadAdminBaseData();
+        renderVacationsAdminTab();
+      } catch (err) {
+        setStatus("#vacStatus", "Error: " + (err.message || err), "err");
+      } finally {
+        $("#vacAddBtn").disabled = false;
+      }
+    };
+    $("#reloadVacBtn").onclick = async () => { await loadAdminBaseData(); renderVacationsAdminTab(); };
 
     // Phone OCR Smart Paste
     $("#ocrParseBtn").onclick = parseOcrText;

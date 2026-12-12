@@ -281,16 +281,43 @@
     return values[lastIdx] - values[baseIdx];
   }
 
-  function isExcused(memberId, type, weekOrDate) {
-    const dt = dateOnly(weekOrDate);
+  function addDaysIso(iso, days) {
+    const d = new Date(dateOnly(iso) + "T12:00:00Z");
+    if (isNaN(d.getTime())) return iso;
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Check whether a member has a vacation / exemption record matching `type`
+   * ("vs", "donations", "events", or null for any) that overlaps a week (`isWeek=true`)
+   * or a specific date (`isWeek=false`).
+   */
+  function isExcused(memberId, type, weekOrDate, isWeek = true) {
+    const startWin = dateOnly(weekOrDate);
+    if (!startWin) return null;
+    const endWin = isWeek ? addDaysIso(startWin, 6) : startWin;
+    const want = String(type || "").toLowerCase();
     return state.excused.find((ex) => {
       if (String(ex.member_id) !== String(memberId)) return false;
-      if (type && ex.record_type && String(ex.record_type).toLowerCase() !== type) return false;
+      const rt = String(ex.record_type || "all").toLowerCase();
+      if (want && rt !== "all" && rt !== "vacation" && rt !== want) return false;
       const s = dateOnly(ex.start_date || ex.period_date);
       const e = dateOnly(ex.end_date || ex.period_date || ex.start_date);
       if (!s) return false;
-      return dt >= s && dt <= (e || s);
+      return s <= endWin && (e || s) >= startWin;
     }) || null;
+  }
+
+  function getActiveOrUpcomingVacations() {
+    const today = new Date().toISOString().slice(0, 10);
+    const soon = addDaysIso(today, 14);
+    return (state.excused || []).filter((ex) => {
+      const s = dateOnly(ex.start_date || ex.period_date);
+      const e = dateOnly(ex.end_date || ex.period_date || ex.start_date);
+      if (!s) return false;
+      return (e || s) >= today && s <= soon;
+    }).sort((a, b) => dateOnly(a.start_date || a.period_date).localeCompare(dateOnly(b.start_date || b.period_date)));
   }
 
   // ---------------- LIVE ALERTS & SHOUTOUTS ----------------
@@ -584,6 +611,29 @@
 
     renderMovers();
 
+    // Active & upcoming vacations
+    const vacs = getActiveOrUpcomingVacations();
+    const todayIsoStr = new Date().toISOString().slice(0, 10);
+    if (vacs.length) {
+      $("#vacationsSection").classList.remove("hidden");
+      $("#vacationsList").innerHTML = vacs.map((v) => {
+        const mem = state.memberById.get(String(v.member_id));
+        const name = mem ? mem.current_name : v.member_id;
+        const s = dateOnly(v.start_date || v.period_date);
+        const e = dateOnly(v.end_date || v.period_date || v.start_date);
+        const isNow = s <= todayIsoStr && e >= todayIsoStr;
+        const scope = String(v.record_type || "all").toUpperCase();
+        return `<span class="chip" style="cursor:pointer" data-open-member="${esc(v.member_id)}" title="${esc(v.reason || "Vacation / Exempt")}">
+          ${avatarHtml(name, "sm")}
+          <strong>${esc(name)}</strong>
+          <span class="pill-tag ${isNow ? "pill-excused" : "pill-info"}">${isNow ? "AWAY" : "UPCOMING"} · ${esc(scope)}</span>
+          <span class="muted mono">${esc(s)} → ${esc(e)}</span>
+        </span>`;
+      }).join("");
+    } else {
+      $("#vacationsSection").classList.add("hidden");
+    }
+
     // New arrivals (joined in last 7 days)
     const cutoff = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
     const newcomers = active.filter((m) => m.join_date && dateOnly(m.join_date) >= cutoff);
@@ -697,13 +747,15 @@
     });
 
     const tbody = $("#rosterTable tbody");
+    const todayStr = new Date().toISOString().slice(0, 10);
     tbody.innerHTML = rows.map((m, idx) => {
       const locTz = [m.location, m.timezone].filter(Boolean).join(" · ");
       const noteTip = m.notes ? ` title="${esc(m.notes)}"` : "";
+      const activeVac = isExcused(m.id, null, todayStr, false);
       return `
       <tr class="clickable" data-open-member="${esc(m.id)}"${noteTip}>
         <td class="num muted">${idx + 1}</td>
-        <td><span class="cmd-cell">${avatarHtml(m.current_name)}<span><strong>${esc(m.current_name)}</strong>${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</span></span></td>
+        <td><span class="cmd-cell">${avatarHtml(m.current_name)}<span><strong>${esc(m.current_name)}</strong>${activeVac ? ` <span class="pill-tag pill-excused" title="Exempt ${esc(dateOnly(activeVac.start_date))} → ${esc(dateOnly(activeVac.end_date))}: ${esc(activeVac.reason || "Vacation")}">🏖️ Away</span>` : ""}${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</span></span></td>
         <td><span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span></td>
         <td class="muted" style="font-size:12.5px;white-space:nowrap;">${locTz ? esc(locTz) : "—"}</td>
         <td class="num">${fmtCompact(m.powerNum)}</td>
@@ -736,6 +788,10 @@
         localTimeStr = new Intl.DateTimeFormat("en-US", { timeZone: m.timezone, hour: "2-digit", minute: "2-digit", weekday: "short" }).format(new Date());
       } catch {}
     }
+    const memVacs = (state.excused || []).filter((ex) => String(ex.member_id) === String(m.id))
+      .sort((a, b) => dateOnly(b.start_date || b.period_date).localeCompare(dateOnly(a.start_date || a.period_date)));
+    const todayDos = new Date().toISOString().slice(0, 10);
+    const activeDosVac = isExcused(m.id, null, todayDos, false);
 
     el.innerHTML = `
       <div class="panel-head">
@@ -744,6 +800,7 @@
           <div>
             <h3 style="margin:0;font-family:var(--font-display);font-size:21px;color:#fff;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               ${esc(m.current_name)} <span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span>
+              ${activeDosVac ? `<span class="pill-tag pill-excused">🏖️ On Vacation until ${esc(dateOnly(activeDosVac.end_date || activeDosVac.start_date))}</span>` : ""}
             </h3>
             <p class="hint" style="margin:5px 0 0;">
               Status: <strong>${esc(m.statusNorm)}</strong>
@@ -754,6 +811,7 @@
               ${m.profession ? ` · ${esc(m.profession)}` : ""}
             </p>
             ${m.notes ? `<p style="margin:9px 0 0;padding:9px 12px;border-radius:10px;background:rgba(5,8,17,0.65);border:1px solid var(--border);font-size:13px;">📝 <strong>Notes:</strong> ${esc(m.notes)}</p>` : ""}
+            ${memVacs.length ? `<div class="chips" style="margin:9px 0 0;">${memVacs.slice(0, 3).map((v) => `<span class="pill-tag pill-excused">🏖️ ${esc(dateOnly(v.start_date || v.period_date))} → ${esc(dateOnly(v.end_date || v.start_date))} (${esc(String(v.record_type || "all").toUpperCase())}${v.reason ? ": " + esc(v.reason) : ""})</span>`).join("")}</div>` : ""}
           </div>
         </div>
         <button type="button" class="btn-ghost btn-sm" id="addDossierToCompare">+ Compare</button>
@@ -955,19 +1013,20 @@
 
     const totalAll = rows.reduce((s, r) => s + r.total, 0);
     const passed = rows.filter((r) => r.total >= minTarget).length;
+    const excusedCnt = rows.filter((r) => r.total < minTarget && isExcused(r.id, "vs", wk, true)).length;
 
     $("#vsStats").innerHTML = `
       <div class="stat-card gold"><div class="stat-label">Alliance VS Total</div><div class="stat-val">${fmtCompact(totalAll)}</div><div class="stat-sub">Week of ${esc(wk || "—")}</div></div>
       <div class="stat-card"><div class="stat-label">Participants</div><div class="stat-val">${rows.length}</div><div class="stat-sub">Avg ${fmtCompact(rows.length ? totalAll / rows.length : 0)}</div></div>
-      <div class="stat-card"><div class="stat-label">Met ${fmtCompact(minTarget)} Min</div><div class="stat-val up">${passed}</div><div class="stat-sub">${rows.length ? Math.round((passed / rows.length) * 100) : 0}% compliance</div></div>
+      <div class="stat-card"><div class="stat-label">Met ${fmtCompact(minTarget)} Min</div><div class="stat-val up">${passed}${excusedCnt ? ` <span class="warn" style="font-size:16px;">+${excusedCnt} 🏖️</span>` : ""}</div><div class="stat-sub">${rows.length ? Math.round(((passed + excusedCnt) / rows.length) * 100) : 0}% compliant / exempt</div></div>
     `;
 
     $("#vsTable tbody").innerHTML = rows.map((r, i) => {
-      const exc = isExcused(r.id, "vs", wk);
+      const exc = isExcused(r.id, "vs", wk, true);
       const badge = r.total >= minTarget
         ? `<span class="pill-tag pill-pass">PASS</span>`
         : exc
-          ? `<span class="pill-tag pill-excused" title="${esc(exc.reason || "Excused")}">EXCUSED</span>`
+          ? `<span class="pill-tag pill-excused" title="${esc(exc.reason || "Vacation / Exempt")} (${esc(dateOnly(exc.start_date))} → ${esc(dateOnly(exc.end_date))})">🏖️ EXCUSED</span>`
           : `<span class="pill-tag pill-fail">BELOW</span>`;
       return `<tr class="clickable" data-open-member="${esc(r.id)}">
         <td class="num muted">${i + 1}</td>
@@ -1027,20 +1086,29 @@
     const rows = [...byMem.values()].sort((a, b) => b.amount - a.amount);
     const total = rows.reduce((s, r) => s + r.amount, 0);
     const met = rows.filter((r) => r.amount >= target).length;
+    const excDon = rows.filter((r) => r.amount < target && isExcused(r.id, "donations", wk, true)).length;
 
     $("#donStats").innerHTML = `
       <div class="stat-card gold"><div class="stat-label">Total Donated</div><div class="stat-val">${fmtCompact(total)}</div></div>
-      <div class="stat-card"><div class="stat-label">Met ${fmtNum(target)} Min</div><div class="stat-val up">${met} / ${rows.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Met ${fmtNum(target)} Min</div><div class="stat-val up">${met}${excDon ? ` <span class="warn" style="font-size:15px;">+${excDon} 🏖️</span>` : ""} / ${rows.length}</div></div>
     `;
 
-    $("#donTable tbody").innerHTML = rows.map((r, i) => `
+    $("#donTable tbody").innerHTML = rows.map((r, i) => {
+      const exc = isExcused(r.id, "donations", wk, true);
+      const badge = r.amount >= target
+        ? `<span class="pill-tag pill-pass">PASS</span>`
+        : exc
+          ? `<span class="pill-tag pill-excused" title="${esc(exc.reason || "Vacation / Exempt")} (${esc(dateOnly(exc.start_date))} → ${esc(dateOnly(exc.end_date))})">🏖️ EXCUSED</span>`
+          : `<span class="pill-tag pill-fail">BELOW</span>`;
+      return `
       <tr class="clickable" data-open-member="${esc(r.id)}">
         <td class="num muted">${i + 1}</td>
         <td><span class="cmd-cell">${avatarHtml(r.name)}<strong>${esc(r.name)}</strong></span></td>
         <td class="num">${fmtNum(r.amount)}</td>
         <td class="mono muted">${esc(r.date)}</td>
-        <td>${r.amount >= target ? `<span class="pill-tag pill-pass">PASS</span>` : `<span class="pill-tag pill-fail">BELOW</span>`}</td>
-      </tr>`).join("") || `<tr><td colspan="5" class="muted">No donation records.</td></tr>`;
+        <td>${badge}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="5" class="muted">No donation records.</td></tr>`;
   }
 
   function renderKillsTable(mod, dt) {
