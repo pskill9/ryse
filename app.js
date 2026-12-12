@@ -105,22 +105,27 @@
     return { R5: 5, R4: 4, R3: 3, R2: 2, R1: 1 }[String(r || "").toUpperCase()] || 0;
   }
 
-  function avatarHtml(name, large = false) {
+  function avatarHtml(name, size = "") {
     const clean = String(name || "?").trim();
     const chars = [...clean.replace(/^\[[^\]]+\]\s*/, "")];
     const initials = (chars.slice(0, 2).join("") || "?").toUpperCase();
     let hash = 0;
     for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
     const palettes = [
-      ["#2563eb", "#4f46e5"],
-      ["#b45309", "#f59e0b"],
-      ["#0f766e", "#10b981"],
-      ["#7c3aed", "#ec4899"],
-      ["#0284c7", "#38bdf8"],
-      ["#be123c", "#f43f5e"],
+      ["#1e3a8a", "#3b82f6", "1e3a8a"],
+      ["#92400e", "#f59e0b", "92400e"],
+      ["#0f766e", "#10b981", "0f766e"],
+      ["#5b21b6", "#8b5cf6", "5b21b6"],
+      ["#075985", "#38bdf8", "075985"],
+      ["#9f1239", "#fb7185", "9f1239"],
+      ["#312e81", "#6366f1", "312e81"],
     ];
-    const [c1, c2] = palettes[Math.abs(hash) % palettes.length];
-    return `<span class="cmd-avatar${large ? " lg" : ""}" style="background:linear-gradient(135deg,${c1},${c2})">${esc(initials)}</span>`;
+    const [c1, c2, bgHex] = palettes[Math.abs(hash) % palettes.length];
+    const style = encodeURIComponent(CFG.avatarStyle || "adventurer");
+    const seed = encodeURIComponent(clean.toLowerCase());
+    const url = `https://api.dicebear.com/9.x/${style}/svg?seed=${seed}&backgroundColor=${bgHex}&scale=95`;
+    const cls = size === "lg" || size === true ? " lg" : (size === "sm" ? " sm" : "");
+    return `<span class="cmd-avatar${cls}" style="background:linear-gradient(135deg,${c1},${c2})"><span>${esc(initials)}</span><img src="${url}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
   }
 
   function getApiUrl() {
@@ -585,7 +590,7 @@
     if (newcomers.length) {
       $("#newcomersSection").classList.remove("hidden");
       $("#newcomersList").innerHTML = newcomers.map((m) =>
-        `<span class="chip" style="cursor:pointer" data-open-member="${esc(m.id)}">👋 ${esc(m.current_name)} <span class="muted">${esc(dateOnly(m.join_date))}</span></span>`
+        `<span class="chip" style="cursor:pointer" data-open-member="${esc(m.id)}">${avatarHtml(m.current_name, "sm")} ${esc(m.current_name)} <span class="muted">${esc(dateOnly(m.join_date))}</span></span>`
       ).join("");
     } else {
       $("#newcomersSection").classList.add("hidden");
@@ -597,7 +602,10 @@
       $("#hofGrid").innerHTML = state.hallOfFame.slice().reverse().map((h) => `
         <div class="hof-card">
           <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">${esc(h.Event || h.Commendation || "MVP")} · ${esc(h.Week || "")}</div>
-          <div style="font-family:var(--font-display);font-size:17px;color:var(--gold-bright);margin:4px 0;">🏆 ${esc(h.Commander)}</div>
+          <div style="display:flex;align-items:center;gap:10px;margin:8px 0 4px;">
+            ${avatarHtml(h.Commander)}
+            <div style="font-family:var(--font-display);font-size:17px;color:var(--gold-bright);">🏆 ${esc(h.Commander)}</div>
+          </div>
           ${h.Notes ? `<div class="muted" style="font-size:12.5px;">${esc(h.Notes)}</div>` : ""}
         </div>`).join("");
     } else {
@@ -963,7 +971,7 @@
           : `<span class="pill-tag pill-fail">BELOW</span>`;
       return `<tr class="clickable" data-open-member="${esc(r.id)}">
         <td class="num muted">${i + 1}</td>
-        <td><strong>${esc(r.name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(r.name)}<strong>${esc(r.name)}</strong></span></td>
         <td>${r.rank ? `<span class="rank-badge rank-${esc(r.rank)}">${esc(r.rank)}</span>` : "—"}</td>
         ${r.days.map((v) => `<td class="num">${v ? fmtCompact(v) : `<span class="muted">—</span>`}</td>`).join("")}
         <td class="num"><strong>${fmtCompact(r.total)}</strong></td>
@@ -1028,7 +1036,7 @@
     $("#donTable tbody").innerHTML = rows.map((r, i) => `
       <tr class="clickable" data-open-member="${esc(r.id)}">
         <td class="num muted">${i + 1}</td>
-        <td><strong>${esc(r.name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(r.name)}<strong>${esc(r.name)}</strong></span></td>
         <td class="num">${fmtNum(r.amount)}</td>
         <td class="mono muted">${esc(r.date)}</td>
         <td>${r.amount >= target ? `<span class="pill-tag pill-pass">PASS</span>` : `<span class="pill-tag pill-fail">BELOW</span>`}</td>
@@ -1065,7 +1073,7 @@
     $("#killTable tbody").innerHTML = rows.map((r, i) => `
       <tr class="clickable" data-open-member="${esc(r.id)}">
         <td class="num muted">${i + 1}</td>
-        <td><strong>${esc(r.name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(r.name)}<strong>${esc(r.name)}</strong></span></td>
         <td class="num">${fmtCompact(r.score)}</td>
         <td class="num ${r.delta > 0 ? "up" : "muted"}">${r.delta !== null ? fmtDelta(r.delta) : "—"}</td>
       </tr>`).join("") || `<tr><td colspan="4" class="muted">No kill scores for ${esc(dt)}.</td></tr>`;
@@ -1099,7 +1107,7 @@
       `;
       $("#exTable tbody").innerHTML = scores.map((s, i) => `<tr>
         <td class="num muted">${s.rank || i + 1}</td>
-        <td><strong>${esc(s.member_name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(s.member_name)}<strong>${esc(s.member_name)}</strong></span></td>
         <td class="num">${fmtCompact(Number(s.score) || 0)}</td>
       </tr>`).join("");
     }
@@ -1120,7 +1128,7 @@
       const scores = (mod.scores || []).filter((s) => s.event_id === ev.id).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
       $("#dsScoreTable tbody").innerHTML = scores.map((s) => `<tr>
         <td><span class="pill-tag pill-info">${esc(s.team || "—")}</span></td>
-        <td><strong>${esc(s.member_name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(s.member_name)}<strong>${esc(s.member_name)}</strong></span></td>
         <td class="num">${fmtCompact(Number(s.score) || 0)}</td>
       </tr>`).join("") || `<tr><td colspan="3" class="muted">No scores logged.</td></tr>`;
 
@@ -1129,7 +1137,7 @@
         <td><span class="pill-tag pill-info">${esc(a.team || "—")}</span></td>
         <td>${esc(a.phase || "—")}</td>
         <td>${esc(a.zone_id || "—")}</td>
-        <td><strong>${esc(a.member_name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(a.member_name, "sm")}<strong>${esc(a.member_name)}</strong></span></td>
       </tr>`).join("") || `<tr><td colspan="4" class="muted">No map assignments for this event.</td></tr>`;
     }
 
@@ -1152,7 +1160,7 @@
       `;
       $("#zsTable tbody").innerHTML = scores.map((s, i) => `<tr>
         <td class="num muted">${s.ranking || i + 1}</td>
-        <td><strong>${esc(s.member_name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(s.member_name)}<strong>${esc(s.member_name)}</strong></span></td>
         <td class="num">${esc(s.waves_survived || 0)}</td>
         <td>${String(s.is_perfect).toLowerCase() === "true" ? `<span class="pill-tag pill-pass">PERFECT</span>` : `<span class="muted">—</span>`}</td>
         <td class="num">${s.power_level ? fmtCompact(parsePower(s.power_level)) : "—"}</td>
@@ -1180,8 +1188,8 @@
           <span class="pill-tag pill-info">${esc(t.departure_time || "20:00")}</span>
         </div>
         <div style="font-weight:700;margin-bottom:6px;">${esc(t.train_name || "Alliance Train")}</div>
-        <div class="train-slot"><span class="muted">Conductor</span><strong>${esc(t.conductor_name || "—")}</strong></div>
-        <div class="train-slot"><span class="muted">VIP</span><strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong></div>
+        <div class="train-slot"><span class="muted">Conductor</span><span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong></span></div>
+        <div class="train-slot"><span class="muted">VIP</span><span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong></span></div>
         ${riderNames.length ? `<div class="train-slot"><span class="muted">Riders (${riderNames.length})</span><span style="text-align:right;max-width:65%;font-size:12px;">${esc(riderNames.join(", "))}</span></div>` : ""}
         ${t.notes ? `<p class="hint" style="margin-top:6px;">${esc(t.notes)}</p>` : ""}
       </div>`;

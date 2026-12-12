@@ -45,6 +45,29 @@
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  function avatarHtml(name, size = "") {
+    const clean = String(name || "?").trim();
+    const chars = [...clean.replace(/^\[[^\]]+\]\s*/, "")];
+    const initials = (chars.slice(0, 2).join("") || "?").toUpperCase();
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    const palettes = [
+      ["#1e3a8a", "#3b82f6", "1e3a8a"],
+      ["#92400e", "#f59e0b", "92400e"],
+      ["#0f766e", "#10b981", "0f766e"],
+      ["#5b21b6", "#8b5cf6", "5b21b6"],
+      ["#075985", "#38bdf8", "075985"],
+      ["#9f1239", "#fb7185", "9f1239"],
+      ["#312e81", "#6366f1", "312e81"],
+    ];
+    const [c1, c2, bgHex] = palettes[Math.abs(hash) % palettes.length];
+    const style = encodeURIComponent(CFG.avatarStyle || "adventurer");
+    const seed = encodeURIComponent(clean.toLowerCase());
+    const url = `https://api.dicebear.com/9.x/${style}/svg?seed=${seed}&backgroundColor=${bgHex}&scale=95`;
+    const cls = size === "sm" ? " sm" : "";
+    return `<span class="cmd-avatar${cls}" style="background:linear-gradient(135deg,${c1},${c2})"><span>${esc(initials)}</span><img src="${url}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
+  }
+
   function normalizeKey(s) {
     return String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
   }
@@ -592,7 +615,7 @@
           : `<span class="pill-tag pill-excused">${esc(s.memberStatus || "unlinked")}</span>`;
       const rankHtml = s.memberRank ? `<span class="rank-badge rank-${esc(s.memberRank)}">${esc(s.memberRank)}</span>` : "";
       return `<tr>
-        <td><strong>${esc(s.username || "(unlinked)")}</strong></td>
+        <td><span class="cmd-cell">${s.username ? avatarHtml(s.username, "sm") : ""}<strong>${esc(s.username || "(unlinked)")}</strong></span></td>
         <td>${rankHtml} ${statusBadge}</td>
         <td class="muted" style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(s.ua)}">${esc(s.ua || "Unknown browser")}</td>
         <td class="mono muted">${esc(dateOnly(s.lastSeen || s.created))}</td>
@@ -903,7 +926,7 @@
     const tbody = $("#massEditTable tbody");
     tbody.innerHTML = list.map((m) => `
       <tr data-mid="${esc(m.id)}">
-        <td><strong>${esc(m.current_name)}</strong></td>
+        <td><span class="cmd-cell">${avatarHtml(m.current_name, "sm")}<strong>${esc(m.current_name)}</strong></span></td>
         <td>
           <select data-field="rank">
             ${["R5", "R4", "R3", "R2", "R1"].map((r) => `<option ${m.rank === r ? "selected" : ""}>${r}</option>`).join("")}

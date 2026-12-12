@@ -15,6 +15,9 @@ window.ALLIANCE_CONFIG = {
 
   spreadsheetUrl: "https://docs.google.com/spreadsheets/d/17wsaqQ9XOtc0tjGPsNRmKwSsSvZnp-EvEjkJ1wFUmgU/edit?gid=0#gid=0",
   icon: "assets/crest.png",
+  // Deterministic illustrated character avatars per commander username (DiceBear v9 style:
+  // adventurer, bottts, avataaars, lorelei, pixel-art, etc.)
+  avatarStyle: "adventurer",
 
   theme: {
     accentA: "#e6b33d",   // RYsE molten gold
