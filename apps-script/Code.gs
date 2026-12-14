@@ -125,8 +125,6 @@ function doPost(e) {
     if (action === 'member_login') return jsonResponse(memberLogin(ss, params));
     if (action === 'member_me') return jsonResponse(memberMe(ss, params));
     if (action === 'member_update_profile') return jsonResponse(memberUpdateProfile(ss, params));
-    if (action === 'member_add_vacation') return jsonResponse(memberAddVacation(ss, params));
-    if (action === 'member_delete_vacation') return jsonResponse(memberDeleteVacation(ss, params));
     if (action === 'member_push_remove') return jsonResponse(memberPushRemove(ss, params));
 
     // Admin member portal management
@@ -2372,57 +2370,6 @@ function memberUpdateProfile(ss, params) {
   var refreshed = resolveMemberRecord(ss, auth.username, auth.memberId);
   var bundle = getMemberPortalBundle(ss, refreshed || auth.member);
   return { ok: true, member: bundle.member, vacations: bundle.vacations, devices: bundle.devices };
-}
-
-function memberAddVacation(ss, params) {
-  var auth = verifyMemberToken(ss, params.token);
-  if (!auth.ok) return { ok: false, error: auth.error };
-
-  var start = extractDateOnly(params.start_date);
-  var end = extractDateOnly(params.end_date) || start;
-  if (!start) return { ok: false, error: 'start_date is required' };
-
-  var rt = String(params.record_type || 'all').toLowerCase();
-  if (['all', 'vs', 'donations', 'events'].indexOf(rt) === -1) rt = 'all';
-
-  var adminSec = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || '';
-  var res = entityUpsert(ss, {
-    secret: adminSec,
-    sheet: 'ExcusedRecords',
-    record: {
-      member_id: auth.memberId,
-      record_type: rt,
-      start_date: start,
-      end_date: end,
-      reason: String(params.reason || 'Vacation').slice(0, 200),
-      created_by: 'portal:' + auth.username
-    }
-  });
-  logAdmin(ss, 'member_vacation', 'ok', auth.username + ' ' + start + '->' + end);
-  var bundle = getMemberPortalBundle(ss, auth.member);
-  return { ok: true, result: res, vacations: bundle.vacations };
-}
-
-function memberDeleteVacation(ss, params) {
-  var auth = verifyMemberToken(ss, params.token);
-  if (!auth.ok) return { ok: false, error: auth.error };
-  var id = String(params.id || '').trim();
-  if (!id) return { ok: false, error: 'id is required' };
-
-  var vacs = readSheetObjects(ss, 'ExcusedRecords');
-  var target = null;
-  for (var i = 0; i < vacs.length; i++) {
-    if (String(vacs[i].id) === id && String(vacs[i].member_id) === auth.memberId) {
-      target = vacs[i];
-      break;
-    }
-  }
-  if (!target) return { ok: false, error: 'vacation record not found for your account' };
-
-  var adminSec = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || '';
-  entityDelete(ss, { secret: adminSec, sheet: 'ExcusedRecords', id: id });
-  var bundle = getMemberPortalBundle(ss, auth.member);
-  return { ok: true, deleted: true, vacations: bundle.vacations };
 }
 
 function memberPushRemove(ss, params) {

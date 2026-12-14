@@ -481,8 +481,8 @@ test("Member Portal Auth: join code claim, PIN login, scoped profile/vacation ed
   assert.strictEqual(upd.member.location, "🇨🇦 Canada");
   assert.strictEqual(upd.member.rank, "R3");
 
-  // Member adds & lists own vacation
-  const vac = h.POST({
+  // Self-service vacation writes are disabled (admin-only to prevent misuse)
+  const blockedVac = h.POST({
     action: "member_add_vacation",
     token: cl.token,
     record_type: "all",
@@ -490,13 +490,9 @@ test("Member Portal Auth: join code claim, PIN login, scoped profile/vacation ed
     end_date: "2026-12-25",
     reason: "Holiday",
   });
-  assert.strictEqual(vac.ok, true);
-  assert.strictEqual(vac.vacations.length, 1);
-
-  // Another member (BEEF) cannot delete Brattus's vacation
-  const cl2 = h.POST({ action: "member_claim", username: "BEEF", joinCode: "RYSE2254", pin: "5555" });
-  const crossDel = h.POST({ action: "member_delete_vacation", token: cl2.token, id: vac.vacations[0].id });
-  assert.strictEqual(crossDel.ok, false);
+  assert.strictEqual(blockedVac.ok, false);
+  const blockedDel = h.POST({ action: "member_delete_vacation", token: cl.token, id: "any" });
+  assert.strictEqual(blockedDel.ok, false);
 
   // Admin generates 1-click invite/reset token -> Brattus resets PIN
   const inv = h.POST({ action: "admin_member_invite", secret: "adm1", memberId: "m1" });

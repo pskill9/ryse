@@ -41,7 +41,7 @@
       <div>
         <p class="eyebrow">Server 2254 · Self-Service</p>
         <h1 class="hero-title" style="font-size:24px;">Member Profile Portal</h1>
-        <p class="hero-note">Manage your country, timezone, notes, vacations, and push alerts.</p>
+        <p class="hero-note">Manage your country, timezone, bio/notes, and push notification devices.</p>
       </div>
     </div>
 
@@ -193,46 +193,17 @@
       </section>
     </div>
 
-    <!-- CARD 3: MY VACATIONS & EXEMPTIONS -->
+    <!-- CARD 3: APPROVED VACATIONS (READ-ONLY — MANAGED BY R4/R5 IN ADMIN CONSOLE) -->
     <section class="section">
       <div class="section-head">
-        <h2 class="section-title">🏖️ My Vacations &amp; Minimum Exemptions</h2>
+        <h2 class="section-title">🏖️ My Approved Vacations &amp; Exemptions</h2>
+        <span class="pill-tag pill-info">Managed by R4 / R5</span>
       </div>
-      <div class="grid-2">
-        <div class="panel">
-          <h3 class="panel-label">Schedule Time Away</h3>
-          <div class="admin-row">
-            <label class="field"><span>Start Date</span><input type="date" id="myVacStart"></label>
-            <label class="field"><span>End Date</span><input type="date" id="myVacEnd"></label>
-          </div>
-          <div class="admin-row">
-            <label class="field">
-              <span>Exempt From</span>
-              <select id="myVacType">
-                <option value="all" selected>All Minimums (VS + Donations + Events)</option>
-                <option value="vs">VS Minimum Only</option>
-                <option value="donations">Donations Minimum Only</option>
-                <option value="events">Events Only</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Reason</span>
-              <input type="text" id="myVacReason" placeholder="e.g. Vacation, Work Travel, Family">
-            </label>
-          </div>
-          <div class="picker-row" style="margin-bottom:10px;">
-            <button type="button" class="btn-ghost btn-sm" data-mv-days="3">+3 Days</button>
-            <button type="button" class="btn-ghost btn-sm" data-mv-days="7">+1 Week</button>
-            <button type="button" class="btn-ghost btn-sm" data-mv-days="14">+2 Weeks</button>
-          </div>
-          <button type="button" class="btn-primary" id="myVacAddBtn">🏖️ Submit Vacation</button>
-          <p class="status-msg" id="myVacStatus"></p>
-        </div>
-
-        <div class="panel">
-          <h3 class="panel-label">Your Scheduled &amp; Past Vacations</h3>
-          <div id="myVacList"></div>
-        </div>
+      <div class="panel">
+        <p class="hint" style="margin-top:0;margin-bottom:12px;">
+          Need time away from VS or Donation minimums? Message an <strong>R4 or R5</strong> in alliance chat so they can log your approved vacation in the Admin Console.
+        </p>
+        <div id="myVacList"></div>
       </div>
     </section>
 

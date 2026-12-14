@@ -272,7 +272,7 @@
       dateOnly(b.start_date || b.period_date).localeCompare(dateOnly(a.start_date || a.period_date))
     );
     const el = $("#myVacList");
-    if (!list.length) { el.innerHTML = `<p class="muted">No vacations scheduled yet.</p>`; return; }
+    if (!list.length) { el.innerHTML = `<p class="muted" style="margin:0;">No approved vacations on record.</p>`; return; }
     el.innerHTML = list.map((v) => {
       const s = dateOnly(v.start_date || v.period_date);
       const e = dateOnly(v.end_date || v.period_date || v.start_date);
@@ -280,48 +280,14 @@
       return `<div class="callout-card announcement" style="margin-bottom:8px;">
         <div class="callout-top">
           <div>
-            <span class="pill-tag ${isActive ? "pill-excused" : "pill-info"}">${esc(String(v.record_type || "all").toUpperCase())}</span>
+            <span class="pill-tag ${isActive ? "pill-excused" : "pill-info"}">${isActive ? "🏖️ ACTIVE" : esc(String(v.record_type || "all").toUpperCase())}</span>
             <strong class="mono" style="margin-left:6px;">${esc(s)} → ${esc(e)}</strong>
           </div>
-          <button type="button" class="btn-danger btn-sm" data-del-myvac="${esc(v.id)}">Remove</button>
+          <span class="pill-tag pill-pass">Approved</span>
         </div>
-        <div class="hint">${esc(v.reason || "Vacation")}</div>
+        <div class="hint">${esc(v.reason || "Vacation")} · Scope: ${esc(String(v.record_type || "all").toUpperCase())}</div>
       </div>`;
     }).join("");
-
-    el.onclick = async (ev) => {
-      const b = ev.target.closest("[data-del-myvac]");
-      if (!b) return;
-      b.disabled = true;
-      const r = await apiPost({ action: "member_delete_vacation", token: state.token, id: b.dataset.delMyvac });
-      if (r && r.ok) { state.vacations = r.vacations || []; renderMyVacations(); }
-    };
-  }
-
-  async function addMyVacation() {
-    const start = $("#myVacStart").value || todayIso();
-    const end = $("#myVacEnd").value || start;
-    $("#myVacAddBtn").disabled = true;
-    setStatus("#myVacStatus", "Submitting vacation…");
-    try {
-      const r = await apiPost({
-        action: "member_add_vacation",
-        token: state.token,
-        record_type: $("#myVacType").value,
-        start_date: start,
-        end_date: end,
-        reason: $("#myVacReason").value.trim() || "Vacation",
-      });
-      if (!r || !r.ok) throw new Error((r && r.error) || "Failed");
-      state.vacations = r.vacations || [];
-      $("#myVacReason").value = "";
-      renderMyVacations();
-      setStatus("#myVacStatus", `Vacation saved (${start} → ${end}) — you are marked 🏖️ EXCUSED!`, "ok");
-    } catch (err) {
-      setStatus("#myVacStatus", String(err.message || err), "err");
-    } finally {
-      $("#myVacAddBtn").disabled = false;
-    }
   }
 
   // ---------------- INTEGRATED PUSH NOTIFICATIONS ----------------
@@ -466,9 +432,6 @@
   // ---------------- BOOT ----------------
 
   async function boot() {
-    $("#myVacStart").value = todayIso();
-    $("#myVacEnd").value = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-
     $("#lookupBtn").onclick = doLookup;
     $("#portalUserInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doLookup(); });
     $("#loginSubmitBtn").onclick = doLogin;
@@ -478,15 +441,6 @@
     $("#saveProfileBtn").onclick = saveProfile;
     $("#profTimezone").addEventListener("input", updateClockPreview);
     $("#portalPushToggleBtn").onclick = togglePortalPush;
-    $("#myVacAddBtn").onclick = addMyVacation;
-    $$("[data-mv-days]").forEach((b) => {
-      b.onclick = () => {
-        const s = $("#myVacStart").value || todayIso();
-        const d = new Date(s + "T12:00:00Z");
-        d.setUTCDate(d.getUTCDate() + Number(b.dataset.mvDays));
-        $("#myVacEnd").value = d.toISOString().slice(0, 10);
-      };
-    });
 
     // Populate active commander datalist
     apiGet({ action: "bootstrap" }).then((bootData) => {
