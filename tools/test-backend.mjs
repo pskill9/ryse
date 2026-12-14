@@ -5,6 +5,7 @@
 import fs from "fs";
 import vm from "vm";
 import assert from "assert";
+import crypto from "crypto";
 
 const code = fs.readFileSync(new URL("../apps-script/Code.gs", import.meta.url), "utf8");
 
@@ -111,11 +112,20 @@ function makeHarness(propsInit = {}) {
       }),
     },
     Utilities: {
+      DigestAlgorithm: { SHA_256: "sha256" },
+      Charset: { UTF_8: "utf8" },
       formatDate: (d, _tz, fmt) => {
         const iso = d.toISOString();
         return fmt === "yyyy-MM-dd" ? iso.slice(0, 10) : iso;
       },
+      computeDigest: (_alg, str) => [...crypto.createHash("sha256").update(String(str), "utf8").digest()],
+      computeHmacSha256Signature: (data, secret) => [...crypto.createHmac("sha256", String(secret)).update(String(data), "utf8").digest()],
+      base64EncodeWebSafe: (bytes) => Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_"),
       base64DecodeWebSafe: (s) => Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64"),
+      newBlob: (data) => ({
+        getBytes: () => [...Buffer.from(data)],
+        getDataAsString: () => Buffer.from(data).toString("utf8"),
+      }),
     },
     UrlFetchApp: {
       fetchAll: (reqs) => reqs.map((req) => {
@@ -422,6 +432,90 @@ test("Phone OCR sync APIs (sync_members, sync_kills, sync_thp, sync_vs, sync_don
   assert.strictEqual(vsMod.scores.length, 1);
   const exMod = h.GET({ action: "module", name: "exercise" });
   assert.strictEqual(exMod.events[0].mvp_member_name, "Brattus");
+});
+
+test("Member Portal Auth: join code claim, PIN login, scoped profile/vacation edits, invite reset, revoke & privacy", () => {
+  const h = makeHarness({ ADMIN_SECRET: "adm1", MEMBER_JOIN_CODE: "RYSE2254" });
+  h.POST({
+    action: "import_sheet",
+    secret: "adm1",
+    sheet: "Members",
+    headers: ["id", "current_name", "rank", "status", "power_level", "location", "timezone", "notes"],
+    rows: [
+      ["m1", "Brattus", "R3", "active", "151.7M", "", "", ""],
+      ["m2", "BEEF", "R4", "active", "164.3M", "", "", ""],
+    ],
+  });
+
+  // Lookup before claim
+  const lk1 = h.POST({ action: "member_lookup", username: "Brattus" });
+  assert.strictEqual(lk1.ok, true);
+  assert.strictEqual(lk1.claimed, false);
+
+  // Wrong join code denied
+  const badJoin = h.POST({ action: "member_claim", username: "Brattus", joinCode: "WRONG", pin: "1234" });
+  assert.strictEqual(badJoin.ok, false);
+
+  // Valid join code claim succeeds & returns signed token
+  const cl = h.POST({ action: "member_claim", username: "Brattus", joinCode: "ryse2254", pin: "4321" });
+  assert.strictEqual(cl.ok, true);
+  assert.ok(cl.token && cl.token.includes("."));
+
+  // Member Auth sheet is strictly blocked from public GET
+  assert.strictEqual(h.GET({ action: "data", sheet: "Member Auth" }).ok, false);
+
+  // Duplicate claim blocked
+  const dup = h.POST({ action: "member_claim", username: "Brattus", joinCode: "RYSE2254", pin: "9999" });
+  assert.strictEqual(dup.ok, false);
+
+  // Member updates own profile (location, timezone, notes) — rank escalation attempt ignored!
+  const upd = h.POST({
+    action: "member_update_profile",
+    token: cl.token,
+    location: "🇨🇦 Canada",
+    timezone: "UTC-7 Denver",
+    notes: "Tank main",
+    rank: "R5", // must be ignored!
+  });
+  assert.strictEqual(upd.ok, true);
+  assert.strictEqual(upd.member.location, "🇨🇦 Canada");
+  assert.strictEqual(upd.member.rank, "R3");
+
+  // Member adds & lists own vacation
+  const vac = h.POST({
+    action: "member_add_vacation",
+    token: cl.token,
+    record_type: "all",
+    start_date: "2026-12-20",
+    end_date: "2026-12-25",
+    reason: "Holiday",
+  });
+  assert.strictEqual(vac.ok, true);
+  assert.strictEqual(vac.vacations.length, 1);
+
+  // Another member (BEEF) cannot delete Brattus's vacation
+  const cl2 = h.POST({ action: "member_claim", username: "BEEF", joinCode: "RYSE2254", pin: "5555" });
+  const crossDel = h.POST({ action: "member_delete_vacation", token: cl2.token, id: vac.vacations[0].id });
+  assert.strictEqual(crossDel.ok, false);
+
+  // Admin generates 1-click invite/reset token -> Brattus resets PIN
+  const inv = h.POST({ action: "admin_member_invite", secret: "adm1", memberId: "m1" });
+  assert.strictEqual(inv.ok, true);
+  const reset = h.POST({ action: "member_claim", username: "Brattus", inviteToken: inv.inviteToken, pin: "8888" });
+  assert.strictEqual(reset.ok, true);
+  assert.strictEqual(h.POST({ action: "member_login", username: "Brattus", pin: "4321" }).ok, false);
+  assert.strictEqual(h.POST({ action: "member_login", username: "Brattus", pin: "8888" }).ok, true);
+
+  // Admin unclaims -> old token rejected
+  const uncl = h.POST({ action: "admin_member_reset", secret: "adm1", memberId: "m1", mode: "unclaim" });
+  assert.strictEqual(uncl.ok, true);
+  assert.strictEqual(h.POST({ action: "member_me", token: reset.token }).ok, false);
+
+  // Admin rotates join code
+  const rot = h.POST({ action: "admin_set_join_code", secret: "adm1", joinCode: "DOMINION2254" });
+  assert.strictEqual(rot.ok, true);
+  assert.strictEqual(h.POST({ action: "member_claim", username: "Brattus", joinCode: "RYSE2254", pin: "1111" }).ok, false);
+  assert.strictEqual(h.POST({ action: "member_claim", username: "Brattus", joinCode: "DOMINION2254", pin: "1111" }).ok, true);
 });
 
 console.log(`\n${passed} passed\n`);

@@ -23,11 +23,19 @@ var ALLIANCE_ID = '6a3b5906cb1a0ea204d1eb84';
 var PRIVATE_SHEETS = [
   'Push Subs',
   'Admin Log',
+  'Member Auth',
   'Violations',
   'WaitingListMembers',
   'UnmatchedNames',
   'AllianceTasks'
 ];
+
+var MEMBER_AUTH_SHEET = 'Member Auth';
+var MEMBER_AUTH_HEADERS = [
+  'MemberId', 'Username', 'Salt', 'PinHash', 'ClaimedAt',
+  'LastLogin', 'RevokedBefore', 'InviteToken', 'InviteExpires'
+];
+var MEMBER_TOKEN_TTL_SEC = 30 * 24 * 3600; // 30 days
 
 // Fields stripped from public reads of specific tabs (e.g. collaborator emails).
 var PUBLIC_STRIP_FIELDS = {
@@ -110,6 +118,22 @@ function doPost(e) {
     if (action === 'push_subscribe') return jsonResponse(pushSubscribe(ss, params));
     if (action === 'push_unsubscribe') return jsonResponse(pushUnsubscribe(ss, params));
     if (action === 'push_status') return jsonResponse(pushStatus(ss, params));
+
+    // Member self-service portal auth & profile endpoints (Join Code + Personal PIN -> signed token)
+    if (action === 'member_lookup') return jsonResponse(memberLookup(ss, params));
+    if (action === 'member_claim') return jsonResponse(memberClaim(ss, params));
+    if (action === 'member_login') return jsonResponse(memberLogin(ss, params));
+    if (action === 'member_me') return jsonResponse(memberMe(ss, params));
+    if (action === 'member_update_profile') return jsonResponse(memberUpdateProfile(ss, params));
+    if (action === 'member_add_vacation') return jsonResponse(memberAddVacation(ss, params));
+    if (action === 'member_delete_vacation') return jsonResponse(memberDeleteVacation(ss, params));
+    if (action === 'member_push_remove') return jsonResponse(memberPushRemove(ss, params));
+
+    // Admin member portal management
+    if (action === 'admin_member_auth_list') return jsonResponse(adminMemberAuthList(ss, params));
+    if (action === 'admin_member_invite') return jsonResponse(adminMemberInvite(ss, params));
+    if (action === 'admin_member_reset') return jsonResponse(adminMemberReset(ss, params));
+    if (action === 'admin_set_join_code') return jsonResponse(adminSetJoinCode(ss, params));
 
     // Admin authentication check
     if (action === 'auth_check' || action === 'callout_check') return jsonResponse(checkAdminAuth(ss, params));
@@ -841,6 +865,12 @@ function pushSubscribe(ss, params) {
 
   if (!endpoint || !p256dh || !auth) {
     return { ok: false, error: 'subscription must have endpoint, keys.p256dh, and keys.auth' };
+  }
+  // If an authenticated member session token is passed, bind authoritatively to it
+  var authUser = params.token ? verifyMemberToken(ss, params.token) : null;
+  if (authUser && authUser.ok) {
+    username = authUser.username;
+    params.memberId = authUser.memberId;
   }
   if (!username) {
     return { ok: false, error: 'username is required to subscribe' };
@@ -2013,6 +2043,485 @@ function upsertCompositeRows(ss, sheetName, defaultHeaders, incoming, keyFn) {
     rng.setValues(toAppend);
   }
   return { inserted: inserted, updated: updated };
+}
+
+// ============================================================
+// MEMBER SELF-SERVICE PORTAL AUTH (JOIN CODE + PERSONAL PIN)
+// ============================================================
+
+function sha256Hex(str) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8);
+  var out = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = (bytes[i] + 256) % 256;
+    out += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return out;
+}
+
+function hmacB64Url(data, secret) {
+  var sig = Utilities.computeHmacSha256Signature(String(data), String(secret), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(sig).replace(/=+$/, '');
+}
+
+function b64UrlEncodeStr(str) {
+  return Utilities.base64EncodeWebSafe(Utilities.newBlob(String(str)).getBytes()).replace(/=+$/, '');
+}
+
+function b64UrlDecodeStr(str) {
+  var bytes = Utilities.base64DecodeWebSafe(String(str));
+  return Utilities.newBlob(bytes).getDataAsString('UTF-8');
+}
+
+function getSessionSecret() {
+  var props = PropertiesService.getScriptProperties();
+  var s = String(props.getProperty('SESSION_SECRET') || '').trim();
+  if (!s) {
+    // Derive a stable fallback from ADMIN_SECRET + SPREADSHEET_ID so tokens work immediately
+    var adm = String(props.getProperty('ADMIN_SECRET') || '').trim();
+    if (!adm) return '';
+    s = sha256Hex('ryse-session:' + adm + ':' + SPREADSHEET_ID);
+  }
+  return s;
+}
+
+function getMemberJoinCode() {
+  var props = PropertiesService.getScriptProperties();
+  return String(props.getProperty('MEMBER_JOIN_CODE') || '').trim();
+}
+
+function signMemberToken(memberId, username) {
+  var sec = getSessionSecret();
+  if (!sec) return '';
+  var now = Math.floor(Date.now() / 1000);
+  var payload = {
+    mid: String(memberId),
+    u: String(username),
+    iat: now,
+    exp: now + MEMBER_TOKEN_TTL_SEC
+  };
+  var body = b64UrlEncodeStr(JSON.stringify(payload));
+  var sig = hmacB64Url(body, sec);
+  return body + '.' + sig;
+}
+
+function findMemberAuthRow(sh, info, memberId) {
+  if (!sh || sh.getLastRow() < 2) return 0;
+  var col = info.map['MemberId'];
+  if (col === undefined) return 0;
+  var vals = sh.getRange(2, col + 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).trim() === String(memberId)) return i + 2;
+  }
+  return 0;
+}
+
+function verifyMemberToken(ss, token) {
+  var raw = String(token || '').trim();
+  var parts = raw.split('.');
+  if (parts.length !== 2) return { ok: false, error: 'invalid token' };
+  var sec = getSessionSecret();
+  if (!sec) return { ok: false, error: 'auth not configured' };
+
+  var expected = hmacB64Url(parts[0], sec);
+  if (expected !== parts[1]) return { ok: false, error: 'invalid signature' };
+
+  var payload;
+  try { payload = JSON.parse(b64UrlDecodeStr(parts[0])); } catch (e) { return { ok: false, error: 'corrupt token' }; }
+  var now = Math.floor(Date.now() / 1000);
+  if (!payload || !payload.mid || !payload.exp || payload.exp < now) {
+    return { ok: false, error: 'session expired — please sign in again' };
+  }
+
+  // Check revocation + active status
+  var sh = ss.getSheetByName(MEMBER_AUTH_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'account not found' };
+  var info = readHeaderInfo(sh);
+  var row = findMemberAuthRow(sh, info, payload.mid);
+  if (!row) return { ok: false, error: 'account unclaimed — please claim again' };
+
+  var rVals = sh.getRange(row, 1, 1, info.width).getValues()[0];
+  var revokedBefore = info.map['RevokedBefore'] !== undefined ? String(rVals[info.map['RevokedBefore']] || '').trim() : '';
+  if (revokedBefore) {
+    var revSec = Math.floor(Date.parse(revokedBefore) / 1000);
+    if (!isNaN(revSec) && payload.iat < revSec) {
+      return { ok: false, error: 'session revoked — please sign in again' };
+    }
+  }
+
+  var member = resolveMemberRecord(ss, payload.u, payload.mid);
+  if (!member || String(member.status || '').toLowerCase() !== 'active') {
+    return { ok: false, error: 'member is no longer active' };
+  }
+
+  return { ok: true, memberId: String(member.id), username: String(member.current_name), member: member };
+}
+
+function getMemberPortalBundle(ss, member) {
+  var mid = String(member.id);
+  var unameKey = normalizeNameKey(member.current_name);
+
+  var vacs = readSheetObjects(ss, 'ExcusedRecords').filter(function (v) {
+    return String(v.member_id || '') === mid;
+  });
+
+  var devices = [];
+  var psh = ss.getSheetByName(PUSH_SHEET);
+  if (psh && psh.getLastRow() >= 2) {
+    var pInfo = readHeaderInfo(psh);
+    var pVals = psh.getRange(2, 1, psh.getLastRow() - 1, pInfo.width).getValues();
+    for (var i = 0; i < pVals.length; i++) {
+      var r = pVals[i];
+      var rMid = pInfo.map['MemberId'] !== undefined ? String(r[pInfo.map['MemberId']] || '').trim() : '';
+      var rUser = pInfo.map['Username'] !== undefined ? String(r[pInfo.map['Username']] || '').trim() : '';
+      if ((rMid && rMid === mid) || (rUser && normalizeNameKey(rUser) === unameKey)) {
+        devices.push({
+          id: pInfo.map['Id'] !== undefined ? String(r[pInfo.map['Id']] || '') : '',
+          ua: pInfo.map['UA'] !== undefined ? String(r[pInfo.map['UA']] || '') : '',
+          created: pInfo.map['Created'] !== undefined ? String(r[pInfo.map['Created']] || '') : '',
+          lastSeen: pInfo.map['LastSeen'] !== undefined ? String(r[pInfo.map['LastSeen']] || '') : '',
+          disabled: pInfo.map['Disabled'] !== undefined ? String(r[pInfo.map['Disabled']] || '') : ''
+        });
+      }
+    }
+  }
+
+  return { member: member, vacations: vacs, devices: devices };
+}
+
+/** Public: check whether a commander name exists, is active, and has already claimed a PIN. */
+function memberLookup(ss, params) {
+  var username = String(params.username || '').trim();
+  if (!username) return { ok: false, error: 'username is required' };
+  var m = resolveMemberRecord(ss, username, '');
+  if (!m) return { ok: true, exists: false, active: false, claimed: false };
+
+  var active = String(m.status || '').toLowerCase() === 'active';
+  var claimed = false;
+  var sh = ss.getSheetByName(MEMBER_AUTH_SHEET);
+  if (sh && sh.getLastRow() >= 2) {
+    var info = readHeaderInfo(sh);
+    var row = findMemberAuthRow(sh, info, m.id);
+    if (row && info.map['PinHash'] !== undefined) {
+      claimed = !!String(sh.getRange(row, info.map['PinHash'] + 1).getValue() || '').trim();
+    }
+  }
+  return {
+    ok: true,
+    exists: true,
+    active: active,
+    claimed: claimed,
+    memberId: String(m.id),
+    username: String(m.current_name),
+    rank: String(m.rank || '')
+  };
+}
+
+/** Public: claim an unclaimed active profile using Alliance Join Code (or Admin Invite/Reset Token) + personal PIN. */
+function memberClaim(ss, params) {
+  var username = String(params.username || '').trim();
+  var pin = String(params.pin || '').trim();
+  var joinCode = String(params.joinCode || '').trim();
+  var inviteToken = String(params.inviteToken || '').trim();
+
+  if (!username) return { ok: false, error: 'Commander username is required' };
+  if (pin.length < 4 || pin.length > 64) return { ok: false, error: 'PIN/password must be 4–64 characters' };
+
+  var m = resolveMemberRecord(ss, username, '');
+  if (!m) return { ok: false, error: 'Commander not found on RYsE roster' };
+  if (String(m.status || '').toLowerCase() !== 'active') {
+    return { ok: false, error: 'Only active RYsE members can claim a profile' };
+  }
+
+  var res = getOrCreateSheet(ss, MEMBER_AUTH_SHEET, MEMBER_AUTH_HEADERS);
+  var sh = res.sheet, info = res.info;
+  var row = findMemberAuthRow(sh, info, m.id);
+
+  var existingHash = '';
+  var savedInvite = '';
+  var savedInviteExp = '';
+  if (row) {
+    var rVals = sh.getRange(row, 1, 1, info.width).getValues()[0];
+    existingHash = info.map['PinHash'] !== undefined ? String(rVals[info.map['PinHash']] || '').trim() : '';
+    savedInvite = info.map['InviteToken'] !== undefined ? String(rVals[info.map['InviteToken']] || '').trim() : '';
+    savedInviteExp = info.map['InviteExpires'] !== undefined ? String(rVals[info.map['InviteExpires']] || '').trim() : '';
+  }
+
+  // Validate either a valid per-member Invite/Reset token OR the Alliance Join Code
+  var inviteValid = false;
+  if (inviteToken && savedInvite && inviteToken === savedInvite) {
+    var expMs = savedInviteExp ? Date.parse(savedInviteExp) : 0;
+    if (!expMs || expMs > Date.now()) inviteValid = true;
+  }
+
+  if (!inviteValid) {
+    if (existingHash) {
+      return { ok: false, error: 'This profile is already claimed. Sign in with your PIN, or ask R4/R5 for a reset link.' };
+    }
+    var wantJoin = getMemberJoinCode();
+    if (!wantJoin) return { ok: false, error: 'Alliance join code is not configured yet. Ask R4/R5.' };
+    if (joinCode.toLowerCase() !== wantJoin.toLowerCase()) {
+      logAdmin(ss, 'member_claim', 'denied', m.current_name + ' wrong join code');
+      return { ok: false, error: 'Incorrect Alliance Join Code' };
+    }
+  }
+
+  var now = new Date().toISOString();
+  var salt = makeId('slt');
+  var hash = sha256Hex(salt + ':' + pin);
+
+  if (row) {
+    setCellIfPresent(sh, info.map, row, 'Username', m.current_name);
+    setCellIfPresent(sh, info.map, row, 'Salt', salt);
+    setCellIfPresent(sh, info.map, row, 'PinHash', hash);
+    setCellIfPresent(sh, info.map, row, 'ClaimedAt', now);
+    setCellIfPresent(sh, info.map, row, 'LastLogin', now);
+    setCellIfPresent(sh, info.map, row, 'InviteToken', '');
+    setCellIfPresent(sh, info.map, row, 'InviteExpires', '');
+  } else {
+    var line = [];
+    for (var c = 0; c < info.width; c++) line.push('');
+    var obj = {
+      'MemberId': String(m.id),
+      'Username': String(m.current_name),
+      'Salt': salt,
+      'PinHash': hash,
+      'ClaimedAt': now,
+      'LastLogin': now,
+      'RevokedBefore': '',
+      'InviteToken': '',
+      'InviteExpires': ''
+    };
+    for (var k in obj) {
+      if (info.map[k] !== undefined) line[info.map[k]] = obj[k];
+    }
+    sh.appendRow(line);
+  }
+
+  var token = signMemberToken(m.id, m.current_name);
+  logAdmin(ss, 'member_claim', 'ok', m.current_name + (inviteValid ? ' (via invite)' : ' (via join code)'));
+  var bundle = getMemberPortalBundle(ss, m);
+  return { ok: true, token: token, member: bundle.member, vacations: bundle.vacations, devices: bundle.devices };
+}
+
+/** Public: sign in with Commander username + personal PIN. */
+function memberLogin(ss, params) {
+  var username = String(params.username || '').trim();
+  var pin = String(params.pin || '').trim();
+  if (!username || !pin) return { ok: false, error: 'username and PIN are required' };
+
+  var m = resolveMemberRecord(ss, username, '');
+  if (!m || String(m.status || '').toLowerCase() !== 'active') {
+    return { ok: false, error: 'Active commander not found' };
+  }
+
+  var sh = ss.getSheetByName(MEMBER_AUTH_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'Profile not claimed yet' };
+  var info = readHeaderInfo(sh);
+  var row = findMemberAuthRow(sh, info, m.id);
+  if (!row) return { ok: false, error: 'Profile not claimed yet — use Alliance Join Code first' };
+
+  var rVals = sh.getRange(row, 1, 1, info.width).getValues()[0];
+  var salt = info.map['Salt'] !== undefined ? String(rVals[info.map['Salt']] || '') : '';
+  var wantHash = info.map['PinHash'] !== undefined ? String(rVals[info.map['PinHash']] || '') : '';
+  if (!wantHash) return { ok: false, error: 'Profile not claimed yet' };
+
+  if (sha256Hex(salt + ':' + pin) !== wantHash) {
+    logAdmin(ss, 'member_login', 'denied', m.current_name);
+    return { ok: false, error: 'Incorrect PIN' };
+  }
+
+  setCellIfPresent(sh, info.map, row, 'LastLogin', new Date().toISOString());
+  var token = signMemberToken(m.id, m.current_name);
+  var bundle = getMemberPortalBundle(ss, m);
+  return { ok: true, token: token, member: bundle.member, vacations: bundle.vacations, devices: bundle.devices };
+}
+
+function memberMe(ss, params) {
+  var auth = verifyMemberToken(ss, params.token);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  var bundle = getMemberPortalBundle(ss, auth.member);
+  return { ok: true, member: bundle.member, vacations: bundle.vacations, devices: bundle.devices };
+}
+
+/** Authenticated member: update ONLY their own allowlisted profile fields. */
+function memberUpdateProfile(ss, params) {
+  var auth = verifyMemberToken(ss, params.token);
+  if (!auth.ok) return { ok: false, error: auth.error };
+
+  var rec = { id: auth.memberId };
+  var selfAllowed = ['location', 'timezone', 'notes', 'profession', 'current_squad_power'];
+  var touched = [];
+  for (var i = 0; i < selfAllowed.length; i++) {
+    var k = selfAllowed[i];
+    if (params[k] !== undefined) {
+      rec[k] = typeof params[k] === 'object' && params[k] !== null
+        ? JSON.stringify(params[k])
+        : String(params[k]).slice(0, 500);
+      touched.push(k);
+    }
+  }
+  if (!touched.length) return { ok: false, error: 'no editable profile fields provided' };
+
+  // Internal write (bypassing admin secret check because verifyMemberToken already scoped rec.id strictly)
+  var adminSec = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || '';
+  var res = entityUpsert(ss, { secret: adminSec, sheet: 'Members', record: rec });
+  if (!res.ok) return res;
+
+  logAdmin(ss, 'member_profile', 'ok', auth.username + ' updated ' + touched.join(','));
+  var refreshed = resolveMemberRecord(ss, auth.username, auth.memberId);
+  var bundle = getMemberPortalBundle(ss, refreshed || auth.member);
+  return { ok: true, member: bundle.member, vacations: bundle.vacations, devices: bundle.devices };
+}
+
+function memberAddVacation(ss, params) {
+  var auth = verifyMemberToken(ss, params.token);
+  if (!auth.ok) return { ok: false, error: auth.error };
+
+  var start = extractDateOnly(params.start_date);
+  var end = extractDateOnly(params.end_date) || start;
+  if (!start) return { ok: false, error: 'start_date is required' };
+
+  var rt = String(params.record_type || 'all').toLowerCase();
+  if (['all', 'vs', 'donations', 'events'].indexOf(rt) === -1) rt = 'all';
+
+  var adminSec = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || '';
+  var res = entityUpsert(ss, {
+    secret: adminSec,
+    sheet: 'ExcusedRecords',
+    record: {
+      member_id: auth.memberId,
+      record_type: rt,
+      start_date: start,
+      end_date: end,
+      reason: String(params.reason || 'Vacation').slice(0, 200),
+      created_by: 'portal:' + auth.username
+    }
+  });
+  logAdmin(ss, 'member_vacation', 'ok', auth.username + ' ' + start + '->' + end);
+  var bundle = getMemberPortalBundle(ss, auth.member);
+  return { ok: true, result: res, vacations: bundle.vacations };
+}
+
+function memberDeleteVacation(ss, params) {
+  var auth = verifyMemberToken(ss, params.token);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  var id = String(params.id || '').trim();
+  if (!id) return { ok: false, error: 'id is required' };
+
+  var vacs = readSheetObjects(ss, 'ExcusedRecords');
+  var target = null;
+  for (var i = 0; i < vacs.length; i++) {
+    if (String(vacs[i].id) === id && String(vacs[i].member_id) === auth.memberId) {
+      target = vacs[i];
+      break;
+    }
+  }
+  if (!target) return { ok: false, error: 'vacation record not found for your account' };
+
+  var adminSec = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || '';
+  entityDelete(ss, { secret: adminSec, sheet: 'ExcusedRecords', id: id });
+  var bundle = getMemberPortalBundle(ss, auth.member);
+  return { ok: true, deleted: true, vacations: bundle.vacations };
+}
+
+function memberPushRemove(ss, params) {
+  var auth = verifyMemberToken(ss, params.token);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  var id = String(params.id || '').trim();
+  if (!id) return { ok: false, error: 'id is required' };
+
+  var sh = ss.getSheetByName(PUSH_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, removed: false };
+  var info = readHeaderInfo(sh);
+  var row = pushFindRowById(sh, info, id);
+  if (!row) return { ok: true, removed: false };
+
+  var rVals = sh.getRange(row, 1, 1, info.width).getValues()[0];
+  var rMid = info.map['MemberId'] !== undefined ? String(rVals[info.map['MemberId']] || '').trim() : '';
+  var rUser = info.map['Username'] !== undefined ? String(rVals[info.map['Username']] || '').trim() : '';
+  if (rMid !== auth.memberId && normalizeNameKey(rUser) !== normalizeNameKey(auth.username)) {
+    return { ok: false, error: 'cannot remove another member device' };
+  }
+
+  sh.deleteRow(row);
+  logAdmin(ss, 'member_push_remove', 'ok', auth.username + ' removed ' + id);
+  var bundle = getMemberPortalBundle(ss, auth.member);
+  return { ok: true, removed: true, devices: bundle.devices };
+}
+
+/** Admin: list claimed member portal accounts (never returns PinHash or Salt). */
+function adminMemberAuthList(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var rows = readSheetObjects(ss, MEMBER_AUTH_SHEET, ['Salt', 'PinHash', 'InviteToken']);
+  return {
+    ok: true,
+    joinCodeConfigured: !!getMemberJoinCode(),
+    joinCode: getMemberJoinCode(),
+    count: rows.length,
+    accounts: rows
+  };
+}
+
+/** Admin: generate a 7-day 1-click claim / PIN-reset token for any member. */
+function adminMemberInvite(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var m = resolveMemberRecord(ss, params.username || '', params.memberId || '');
+  if (!m) return { ok: false, error: 'member not found' };
+
+  var res = getOrCreateSheet(ss, MEMBER_AUTH_SHEET, MEMBER_AUTH_HEADERS);
+  var sh = res.sheet, info = res.info;
+  var row = findMemberAuthRow(sh, info, m.id);
+  var inv = makeId('inv') + '_' + Math.floor(Math.random() * 1e9).toString(36);
+  var exp = new Date(Date.now() + 7 * 86400000).toISOString();
+
+  if (row) {
+    setCellIfPresent(sh, info.map, row, 'Username', m.current_name);
+    setCellIfPresent(sh, info.map, row, 'InviteToken', inv);
+    setCellIfPresent(sh, info.map, row, 'InviteExpires', exp);
+  } else {
+    var line = [];
+    for (var c = 0; c < info.width; c++) line.push('');
+    var obj = { 'MemberId': String(m.id), 'Username': String(m.current_name), 'InviteToken': inv, 'InviteExpires': exp };
+    for (var k in obj) {
+      if (info.map[k] !== undefined) line[info.map[k]] = obj[k];
+    }
+    sh.appendRow(line);
+  }
+  logAdmin(ss, 'admin_member_invite', 'ok', m.current_name);
+  return { ok: true, memberId: String(m.id), username: String(m.current_name), inviteToken: inv, expires: exp };
+}
+
+/** Admin: revoke active sessions or unclaim a member's portal account. */
+function adminMemberReset(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var mid = String(params.memberId || '').trim();
+  var mode = String(params.mode || 'unclaim').toLowerCase();
+  if (!mid) return { ok: false, error: 'memberId is required' };
+
+  var sh = ss.getSheetByName(MEMBER_AUTH_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, updated: false };
+  var info = readHeaderInfo(sh);
+  var row = findMemberAuthRow(sh, info, mid);
+  if (!row) return { ok: true, updated: false };
+
+  if (mode === 'revoke') {
+    setCellIfPresent(sh, info.map, row, 'RevokedBefore', new Date().toISOString());
+  } else {
+    sh.deleteRow(row);
+  }
+  logAdmin(ss, 'admin_member_reset', 'ok', mode + ' ' + mid);
+  return { ok: true, mode: mode, memberId: mid };
+}
+
+/** Admin: set or rotate the Alliance Join Code right from admin.html. */
+function adminSetJoinCode(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var code = String(params.joinCode || '').trim();
+  if (code.length < 4 || code.length > 40) return { ok: false, error: 'Join code must be 4–40 characters' };
+  PropertiesService.getScriptProperties().setProperty('MEMBER_JOIN_CODE', code);
+  logAdmin(ss, 'admin_set_join_code', 'ok', 'updated join code');
+  return { ok: true, joinCode: code };
 }
 
 // ============================================================

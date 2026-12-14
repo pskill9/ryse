@@ -585,10 +585,67 @@
   // ---------------- TAB 2: PUSH SUBSCRIBERS (USERNAME MANAGEMENT) ----------------
 
   async function reloadPushSubscribers() {
-    const res = await apiPost({ action: "push_list", secret: state.secret, includeDisabled: true });
+    const [res, authRes] = await Promise.all([
+      apiPost({ action: "push_list", secret: state.secret, includeDisabled: true }),
+      apiPost({ action: "admin_member_auth_list", secret: state.secret }).catch(() => null),
+    ]);
     if (res && res.ok) state.subs = res.subs || [];
     renderPushSubscribers();
     updateNotifyCount();
+    if (authRes && authRes.ok) renderPortalAuthAdmin(authRes);
+  }
+
+  function renderPortalAuthAdmin(authRes) {
+    $("#joinCodeEditInput").value = authRes.joinCode || "";
+    const accounts = authRes.accounts || [];
+    const tbody = $("#portalAuthTable tbody");
+    tbody.innerHTML = accounts.map((a) => `<tr>
+      <td><span class="cmd-cell">${avatarHtml(a.Username, "sm")}<strong>${esc(a.Username)}</strong></span></td>
+      <td class="mono muted">${esc(dateOnly(a.ClaimedAt))}</td>
+      <td class="mono muted">${esc(dateOnly(a.LastLogin))}</td>
+      <td>
+        <div class="picker-row">
+          <button type="button" class="btn-ghost btn-sm" data-inv-mid="${esc(a.MemberId)}" data-inv-user="${esc(a.Username)}">Copy Reset Link</button>
+          <button type="button" class="btn-alert btn-sm" data-rev-mid="${esc(a.MemberId)}">Revoke Sessions</button>
+          <button type="button" class="btn-danger btn-sm" data-uncl-mid="${esc(a.MemberId)}">Unclaim</button>
+        </div>
+      </td>
+    </tr>`).join("") || `<tr><td colspan="4" class="muted" style="text-align:center;">No members have claimed their portal profile yet.</td></tr>`;
+
+    tbody.onclick = async (e) => {
+      const invB = e.target.closest("[data-inv-mid]");
+      if (invB) {
+        await createAndCopyInvite(invB.dataset.invMid, invB.dataset.invUser);
+        return;
+      }
+      const revB = e.target.closest("[data-rev-mid]");
+      if (revB) {
+        revB.disabled = true;
+        await apiPost({ action: "admin_member_reset", secret: state.secret, memberId: revB.dataset.revMid, mode: "revoke" });
+        setStatus("#inviteStatus", "Active sessions revoked for this member.", "ok");
+        await reloadPushSubscribers();
+        return;
+      }
+      const unB = e.target.closest("[data-uncl-mid]");
+      if (unB) {
+        if (!confirm("Unclaim this commander's portal profile? They will need to re-claim using the join code or an invite link.")) return;
+        unB.disabled = true;
+        await apiPost({ action: "admin_member_reset", secret: state.secret, memberId: unB.dataset.unclMid, mode: "unclaim" });
+        setStatus("#inviteStatus", "Member profile unclaimed.", "ok");
+        await reloadPushSubscribers();
+      }
+    };
+  }
+
+  async function createAndCopyInvite(memberId, username) {
+    setStatus("#inviteStatus", `Generating reset/invite link for ${username}…`);
+    const r = await apiPost({ action: "admin_member_invite", secret: state.secret, memberId, username });
+    if (!r || !r.ok) { setStatus("#inviteStatus", (r && r.error) || "Failed", "err"); return; }
+    const link = new URL("portal.html", location.href);
+    link.searchParams.set("claim", r.inviteToken);
+    link.searchParams.set("user", r.username);
+    try { await navigator.clipboard.writeText(link.href); } catch {}
+    setStatus("#inviteStatus", `Copied 7-day link for ${r.username}: ${link.href}`, "ok");
   }
 
   function renderPushSubscribers() {
@@ -1296,9 +1353,22 @@
     };
     $("#reloadCalloutsBtn").onclick = refreshCalloutsOnly;
 
-    // Push subscribers
+    // Push subscribers & Portal auth management
     $("#pushSubSearch").addEventListener("input", renderPushSubscribers);
     $("#reloadSubsBtn").onclick = reloadPushSubscribers;
+    $("#reloadPortalAuthBtn").onclick = reloadPushSubscribers;
+    $("#saveJoinCodeBtn").onclick = async () => {
+      const jc = $("#joinCodeEditInput").value.trim();
+      if (jc.length < 4) { setStatus("#joinCodeStatus", "Join code must be at least 4 characters.", "err"); return; }
+      const r = await apiPost({ action: "admin_set_join_code", secret: state.secret, joinCode: jc });
+      setStatus("#joinCodeStatus", r.ok ? `Alliance Join Code updated to: ${r.joinCode}` : r.error, r.ok ? "ok" : "err");
+    };
+    $("#genInviteBtn").onclick = async () => {
+      const name = $("#inviteMemberInput").value.trim();
+      if (!name) return;
+      const m = state.members.find((x) => normalizeKey(x.current_name) === normalizeKey(name));
+      await createAndCopyInvite(m ? m.id : "", m ? m.current_name : name);
+    };
     $("#pruneFormerBtn").onclick = async () => {
       if (!confirm("Remove all push subscriptions belonging to former/inactive or unlinked members?")) return;
       const res = await apiPost({ action: "push_prune_former", secret: state.secret, mode: "delete" });

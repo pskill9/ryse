@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>[RYsE] Member Profile Portal · Server 2254</title>
+<meta name="description" content="Sign in to your [RYsE] Rise of Dominion commander profile to update your country, timezone, notes, vacations, and push notification devices.">
+<meta name="theme-color" content="#0e1830">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-crest-sm" src="assets/crest.png" alt="RYsE crest">
+    <span class="brand-mark">[RYsE]</span>
+    <span class="brand-sub">Member Portal · S2254</span>
+  </div>
+  <div class="topbar-right">
+    <span class="data-pill" id="portalPill">SIGNED OUT</span>
+    <button type="button" class="refresh-btn hidden" id="signOutBtn" title="Sign out" aria-label="Sign out">🚪</button>
+    <a class="refresh-btn" href="index.html" title="Back to Public HQ" aria-label="Public HQ">←</a>
+  </div>
+</header>
+
+<div class="banner banner-error hidden" id="errorBanner"></div>
+
+<main id="app">
+
+  <!-- ============ AUTH SCREEN (JOIN CODE CLAIM OR PIN SIGN-IN) ============ -->
+  <section class="section" id="authSection" style="max-width:500px;margin:28px auto;">
+    <div class="hero-head" style="margin-bottom:18px;">
+      <img class="crest" src="assets/crest.png" alt="RYsE crest" style="width:64px;height:64px;">
+      <div>
+        <p class="eyebrow">Server 2254 · Self-Service</p>
+        <h1 class="hero-title" style="font-size:24px;">Member Profile Portal</h1>
+        <p class="hero-note">Manage your country, timezone, notes, vacations, and push alerts.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div id="inviteBanner" class="banner hidden" style="margin:0 0 14px;"></div>
+
+      <label class="field">
+        <span>Your In-Game Commander Name</span>
+        <div class="picker-row">
+          <input type="search" id="portalUserInput" list="portalMemberList"
+                 placeholder="Type or pick your RYsE commander name…" autocomplete="username" style="flex:1;">
+          <button type="button" class="btn-ghost" id="lookupBtn">Next →</button>
+        </div>
+        <datalist id="portalMemberList"></datalist>
+      </label>
+
+      <!-- Step 2A: Already claimed -> Enter Personal PIN -->
+      <div id="loginBox" class="hidden" style="margin-top:14px;">
+        <p class="hint" id="loginHint" style="margin:0 0 10px;"></p>
+        <label class="field">
+          <span>Your Personal PIN / Password</span>
+          <input type="password" id="loginPin" autocomplete="current-password" placeholder="Enter your PIN…">
+        </label>
+        <div class="picker-row">
+          <button type="button" class="btn-primary" id="loginSubmitBtn">Sign In</button>
+        </div>
+        <p class="hint">Forgot your PIN? Ask any R4/R5 in alliance chat for a 1-click Reset Link.</p>
+      </div>
+
+      <!-- Step 2B: Unclaimed (or Invite Reset) -> Alliance Join Code + Create PIN -->
+      <div id="claimBox" class="hidden" style="margin-top:14px;">
+        <p class="hint" id="claimHint" style="margin:0 0 10px;"></p>
+        <label class="field" id="joinCodeField">
+          <span>Alliance Join Code <em>(ask R4/R5 in alliance chat)</em></span>
+          <input type="text" id="joinCodeInput" autocomplete="off" spellcheck="false" placeholder="e.g. RYSE2254">
+        </label>
+        <label class="field">
+          <span>Create Your Personal PIN / Password <em>(4+ characters)</em></span>
+          <input type="password" id="claimPin" autocomplete="new-password" placeholder="Choose a PIN or password…">
+        </label>
+        <label class="field">
+          <span>Confirm PIN / Password</span>
+          <input type="password" id="claimPin2" autocomplete="new-password" placeholder="Re-enter PIN…">
+        </label>
+        <div class="picker-row">
+          <button type="button" class="btn-primary" id="claimSubmitBtn">Claim Profile &amp; Sign In</button>
+        </div>
+      </div>
+
+      <p class="status-msg" id="authStatus"></p>
+    </div>
+  </section>
+
+  <!-- ============ AUTHENTICATED MEMBER DASHBOARD ============ -->
+  <div id="portalWorkspace" class="hidden">
+
+    <!-- Commander Summary Hero -->
+    <section class="hero-head" id="memberHero"></section>
+
+    <div class="grid-2">
+      <!-- CARD 1: MY PROFILE DETAILS -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>📍 My Profile Details</h2>
+          <span class="pill-tag pill-pass">Updates Live on HQ</span>
+        </div>
+
+        <label class="field">
+          <span>Country / Location</span>
+          <input type="text" id="profLocation" list="countrySuggestions" placeholder="e.g. 🇨🇦 Canada, 🇺🇸 USA, 🇹🇷 Turkey">
+          <datalist id="countrySuggestions">
+            <option value="🇺🇸 USA">
+            <option value="🇨🇦 Canada">
+            <option value="🇬🇧 United Kingdom">
+            <option value="🇹🇷 Turkey">
+            <option value="🇸🇦 Saudi Arabia">
+            <option value="🇪🇬 Egypt">
+            <option value="🇮🇩 Indonesia">
+            <option value="🇲🇦 Morocco">
+            <option value="🇲🇽 Mexico">
+            <option value="🇸🇾 Syria">
+            <option value="🇱🇧 Lebanon">
+            <option value="🇩🇪 Germany">
+            <option value="🇫🇷 France">
+            <option value="🇰🇷 South Korea">
+            <option value="🇯🇵 Japan">
+            <option value="🇦🇺 Australia">
+            <option value="🇮🇳 India">
+            <option value="🇧🇷 Brazil">
+          </datalist>
+        </label>
+
+        <label class="field">
+          <span>Time Zone <em id="liveClockPreview"></em></span>
+          <input type="text" id="profTimezone" list="portalTzList" placeholder="e.g. UTC-6 Chicago or UTC+3 Istanbul">
+          <datalist id="portalTzList">
+            <option value="UTC-8 Los Angeles">
+            <option value="UTC-7 Denver">
+            <option value="UTC-6 Chicago">
+            <option value="UTC-5 New York">
+            <option value="UTC-4 Caracas">
+            <option value="UTC-3:30 St. John's">
+            <option value="UTC+0 London">
+            <option value="UTC+1 Paris">
+            <option value="UTC+2 Cairo">
+            <option value="UTC+3 Istanbul">
+            <option value="UTC+4 Dubai">
+            <option value="UTC+8 Shanghai">
+            <option value="UTC+9 Tokyo">
+          </datalist>
+        </label>
+
+        <label class="field">
+          <span>In-Game Profession <em>(optional)</em></span>
+          <select id="profProfession">
+            <option value="">— Select —</option>
+            <option value="Engineer">Engineer</option>
+            <option value="War Leader">War Leader</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Notes / Bio <em>(play times, squad focus, alt account, etc.)</em></span>
+          <textarea id="profNotes" rows="3" maxlength="400" placeholder="e.g. Tank main · most active 18:00–23:00 server time"></textarea>
+        </label>
+
+        <div class="picker-row">
+          <button type="button" class="btn-primary" id="saveProfileBtn">Save My Profile</button>
+        </div>
+        <p class="status-msg" id="profileStatus"></p>
+      </section>
+
+      <!-- CARD 2: MY PUSH NOTIFICATIONS & DEVICES -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>🔔 My Push Notifications</h2>
+          <span class="pill-tag pill-info" id="pushBadge">Checking…</span>
+        </div>
+        <p class="hint" id="portalPushBody" style="margin-top:0;margin-bottom:12px;">
+          Receive instant Treasure, Lucky Gift, Rally, Event, Train, and direct R4/R5 alerts — bound securely to your commander account.
+        </p>
+        <div class="picker-row" style="margin-bottom:12px;">
+          <button type="button" class="btn-primary" id="portalPushToggleBtn">Enable Push on This Device</button>
+        </div>
+        <p class="status-msg" id="portalPushStatus"></p>
+
+        <h3 class="panel-label" style="margin-top:16px;">Your Linked Devices</h3>
+        <div id="portalDeviceList"></div>
+      </section>
+    </div>
+
+    <!-- CARD 3: MY VACATIONS & EXEMPTIONS -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">🏖️ My Vacations &amp; Minimum Exemptions</h2>
+      </div>
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-label">Schedule Time Away</h3>
+          <div class="admin-row">
+            <label class="field"><span>Start Date</span><input type="date" id="myVacStart"></label>
+            <label class="field"><span>End Date</span><input type="date" id="myVacEnd"></label>
+          </div>
+          <div class="admin-row">
+            <label class="field">
+              <span>Exempt From</span>
+              <select id="myVacType">
+                <option value="all" selected>All Minimums (VS + Donations + Events)</option>
+                <option value="vs">VS Minimum Only</option>
+                <option value="donations">Donations Minimum Only</option>
+                <option value="events">Events Only</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Reason</span>
+              <input type="text" id="myVacReason" placeholder="e.g. Vacation, Work Travel, Family">
+            </label>
+          </div>
+          <div class="picker-row" style="margin-bottom:10px;">
+            <button type="button" class="btn-ghost btn-sm" data-mv-days="3">+3 Days</button>
+            <button type="button" class="btn-ghost btn-sm" data-mv-days="7">+1 Week</button>
+            <button type="button" class="btn-ghost btn-sm" data-mv-days="14">+2 Weeks</button>
+          </div>
+          <button type="button" class="btn-primary" id="myVacAddBtn">🏖️ Submit Vacation</button>
+          <p class="status-msg" id="myVacStatus"></p>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-label">Your Scheduled &amp; Past Vacations</h3>
+          <div id="myVacList"></div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer class="footer">
+  <div><span class="brand-mark small">[RYsE]</span> <span>Member Profile Portal · Server 2254</span></div>
+  <div style="display:flex;gap:14px;">
+    <a href="index.html" style="color:var(--cyan);text-decoration:none;">Public HQ</a>
+    <a href="features.html" style="color:var(--gold-bright);text-decoration:none;">Features &amp; Push Guide</a>
+  </div>
+</footer>
+
+<script src="config.js"></script>
+<script src="portal.js"></script>
+</body>
+</html>

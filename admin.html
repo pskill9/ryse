@@ -211,6 +211,52 @@
           <strong>Ping</strong> sends a direct push notification to just that commander.
         </p>
       </section>
+
+      <!-- MEMBER PORTAL ACCESS MANAGEMENT -->
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">🔑 Member Portal Access (Join Code &amp; PIN Resets)</h2>
+          <button type="button" class="btn-ghost btn-sm" id="reloadPortalAuthBtn">Reload</button>
+        </div>
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="panel">
+            <h3 class="panel-label">Alliance Join Code</h3>
+            <p class="hint" style="margin-top:0;margin-bottom:10px;">
+              Share this code in alliance chat so members can claim their profile at <strong>portal.html</strong> and create their personal PIN.
+            </p>
+            <div class="picker-row">
+              <input type="text" id="joinCodeEditInput" placeholder="e.g. RYSE2254" style="flex:1;">
+              <button type="button" class="btn-primary btn-sm" id="saveJoinCodeBtn">Update Join Code</button>
+            </div>
+            <p class="status-msg" id="joinCodeStatus"></p>
+          </div>
+          <div class="panel">
+            <h3 class="panel-label">1-Click Invite / PIN Reset Link</h3>
+            <p class="hint" style="margin-top:0;margin-bottom:10px;">
+              If a commander forgot their PIN, generate a 7-day 1-click reset link to DM them.
+            </p>
+            <div class="picker-row">
+              <input type="text" id="inviteMemberInput" list="adminMemberList" placeholder="Pick commander…" style="flex:1;">
+              <button type="button" class="btn-primary btn-sm" id="genInviteBtn">Generate &amp; Copy Link</button>
+            </div>
+            <p class="status-msg" id="inviteStatus"></p>
+          </div>
+        </div>
+        <div class="panel table-wrap">
+          <h3 class="panel-label">Claimed Portal Accounts</h3>
+          <table class="data-table" id="portalAuthTable">
+            <thead>
+              <tr>
+                <th>Commander</th>
+                <th>Claimed</th>
+                <th>Last Login</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
     </div>
 
     <!-- ============ TAB 2B: VACATIONS & EXEMPTIONS ============ -->
