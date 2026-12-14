@@ -137,8 +137,11 @@ def clean_cell(v):
     if isinstance(v, (int, float)):
         return str(v)
     if isinstance(v, str):
-        return "".join(ch for ch in v if ord(ch) >= 32 or ch in "\t\n\r")
-    return json.dumps(v, ensure_ascii=False)
+        s = "".join(ch for ch in v if ord(ch) >= 32 or ch in "\t\n\r")
+        return s[:49500]
+    # Compact JSON avoids crossing Google Sheets' 50,000 char/cell limit (e.g. 30x30 HiveMaps tiles)
+    s = json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    return s[:49500]
 
 
 def to_table(rows):
