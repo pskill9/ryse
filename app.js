@@ -786,7 +786,16 @@
     if (m.timezone) {
       try {
         localTimeStr = new Intl.DateTimeFormat("en-US", { timeZone: m.timezone, hour: "2-digit", minute: "2-digit", weekday: "short" }).format(new Date());
-      } catch {}
+      } catch {
+        // Parse UTC offset labels like "UTC-6 Chicago", "UTC-3:30 St. John's", "UTC+3 Istanbul"
+        const om = String(m.timezone).match(/UTC\s*([+-])\s*(\d{1,2})(?::(\d{2}))?/i);
+        if (om) {
+          const sign = om[1] === "-" ? -1 : 1;
+          const mins = sign * (parseInt(om[2], 10) * 60 + parseInt(om[3] || "0", 10));
+          const shifted = new Date(Date.now() + mins * 60000);
+          localTimeStr = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", weekday: "short" }).format(shifted);
+        }
+      }
     }
     const memVacs = (state.excused || []).filter((ex) => String(ex.member_id) === String(m.id))
       .sort((a, b) => dateOnly(b.start_date || b.period_date).localeCompare(dateOnly(a.start_date || a.period_date)));
