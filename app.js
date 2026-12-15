@@ -21,7 +21,7 @@
     excused: [],
     latestSummary: {},
     powerHistory: { dates: [], members: [], thpDates: [], thpMembers: [] },
-    modules: {}, // lazy-loaded cache: vs, donations, kills, exercise, desert_storm, zombie_siege, trains, hive, reports
+    modules: {}, // lazy-loaded cache: vs, donations, kills, exercise, desert_storm, zombie_siege, trains, reports
 
     // UI controls
     allianceRange: 30,
@@ -1542,17 +1542,10 @@
     }).join("");
   }
 
-  // ---------------- HIVE MAP & REPORTS ----------------
+  // ---------------- REPORTS ----------------
 
-  async function renderHiveAndReportsTab() {
-    const [hiveMod, repMod] = await Promise.all([ensureModule("hive"), ensureModule("reports")]);
-    const maps = hiveMod.maps || [];
-    const sel = $("#hiveMapSelect");
-    if (!sel.options.length) {
-      sel.innerHTML = maps.map((m) => `<option value="${esc(m.id)}">${esc(m.name || "Hive Map")} (${esc(m.width || 30)}×${esc(m.height || 30)})</option>`).join("");
-    }
-    const curMap = maps.find((m) => m.id === sel.value) || maps[0];
-    renderHiveGrid(curMap);
+  async function renderReportsTab() {
+    const repMod = await ensureModule("reports");
 
     const aReps = (repMod.alliance || []).slice().sort((a, b) => String(b.week_start).localeCompare(String(a.week_start)));
     $("#weeklyAllianceReports").innerHTML = aReps.map((r) => {
@@ -1588,26 +1581,6 @@
         </div>
         <div class="hint">${esc(r.total_members || "—")} members tracked</div>
       </div>`).join("") || `<p class="muted">No weekly VS reports yet.</p>`;
-  }
-
-  function renderHiveGrid(mapObj) {
-    const wrap = $("#hiveMapWrap");
-    if (!mapObj) { wrap.innerHTML = `<p class="muted">No hive maps saved.</p>`; return; }
-    $("#hiveMapDesc").textContent = mapObj.description || `${mapObj.name || "Hive"} (${mapObj.width || 30}×${mapObj.height || 30})`;
-    let tiles = [];
-    try { tiles = JSON.parse(mapObj.tiles || "[]"); } catch {}
-    if (!tiles.length) { wrap.innerHTML = `<p class="muted">Empty map.</p>`; return; }
-    const cols = Number(mapObj.width) || (tiles[0] && tiles[0].length) || 30;
-    const cells = [];
-    for (let r = 0; r < tiles.length; r++) {
-      for (let c = 0; c < cols; c++) {
-        const t = (tiles[r] && tiles[r][c]) || {};
-        const bg = t.color || (t.type === "member" ? "#2563eb" : t.type === "marshal" || t.type === "center" ? "#e6b33d" : "");
-        const title = [t.label, t.type].filter(Boolean).join(" · ");
-        cells.push(`<div class="hive-cell" style="${bg ? "background:" + esc(bg) : ""}" title="${esc(title)}">${esc((t.label || "").slice(0, 3))}</div>`);
-      }
-    }
-    wrap.innerHTML = `<div class="hive-grid" style="grid-template-columns:repeat(${cols}, 24px);">${cells.join("")}</div>`;
   }
 
   // ---------------- USERNAME-TIED WEB PUSH ----------------
@@ -1861,7 +1834,8 @@
   // ---------------- NAVIGATION & WIRING ----------------
 
   function switchTab(tabName, updateHash = true) {
-    const valid = ["overview", "members", "vs", "donations", "events", "trains", "hive"];
+    if (tabName === "hive") tabName = "reports";
+    const valid = ["overview", "members", "vs", "donations", "events", "trains", "reports"];
     if (!valid.includes(tabName)) tabName = "overview";
     state.tab = tabName;
     if (updateHash && location.hash.replace(/^#/, "").split("/")[0] !== tabName) {
@@ -1879,7 +1853,7 @@
     if (tabName === "donations") renderDonationsAndKills().catch((e) => showError(e.message));
     if (tabName === "events") renderEventsTab().catch((e) => showError(e.message));
     if (tabName === "trains") renderTrainsTab().catch((e) => showError(e.message));
-    if (tabName === "hive") renderHiveAndReportsTab().catch((e) => showError(e.message));
+    if (tabName === "reports") renderReportsTab().catch((e) => showError(e.message));
   }
 
   function applyHashRoute() {
@@ -2042,7 +2016,6 @@
     $("#exEventSelect").addEventListener("change", renderEventsTab);
     $("#dsEventSelect").addEventListener("change", renderEventsTab);
     $("#zsEventSelect").addEventListener("change", renderEventsTab);
-    $("#hiveMapSelect").addEventListener("change", renderHiveAndReportsTab);
 
     // Refresh & Setup dialog
     $("#refreshBtn").addEventListener("click", () => loadLive(true));

@@ -32,7 +32,7 @@
   <button class="nav-tab" data-atab="vacations">🏖️ Vacations</button>
   <button class="nav-tab" data-atab="ocr">📱 Phone OCR Import</button>
   <button class="nav-tab" data-atab="roster">👥 Roster &amp; Mass Edit</button>
-  <button class="nav-tab" data-atab="trains">🚂 Trains &amp; Hive</button>
+  <button class="nav-tab" data-atab="trains">🚂 Trains</button>
   <button class="nav-tab" data-atab="gov">🛡️ Governance &amp; Logs</button>
 </nav>
 
@@ -516,7 +516,7 @@
       </div>
     </div>
 
-    <!-- ============ TAB 5: TRAINS & HIVE MAP ============ -->
+    <!-- ============ TAB 5: TRAINS ============ -->
     <div class="atab-view hidden" id="aview-trains">
       <section class="section" style="margin-top:0;">
         <div class="section-head">
@@ -606,23 +606,6 @@
           <button type="button" class="btn-ghost btn-sm" id="toggleOldTrainsBtn">Show Archived Trains</button>
         </div>
         <div class="train-grid" id="adminTrainGrid"></div>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2 class="section-title">Hive Map Editor</h2>
-          <div class="head-controls">
-            <select id="adminHiveSelect"></select>
-            <input type="text" id="hiveBrushLabel" placeholder="Tile label (e.g. R5)">
-            <input type="color" id="hiveBrushColor" value="#2563eb" title="Tile color" style="height:36px;width:44px;padding:2px;">
-            <button type="button" class="btn-primary btn-sm" id="saveHiveBtn">Save Hive Map</button>
-          </div>
-        </div>
-        <div class="panel">
-          <p class="hint" style="margin-top:0;margin-bottom:8px;">Click any tile to paint with the chosen label &amp; color (Shift-click to clear).</p>
-          <p class="status-msg" id="hiveStatus"></p>
-          <div class="hive-wrap" id="adminHiveWrap"></div>
-        </div>
       </section>
     </div>
 

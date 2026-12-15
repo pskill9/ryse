@@ -34,9 +34,6 @@
     starModule: null,
     trainSourcesCache: null,
     pendingSchedule: null,
-    hiveMaps: [],
-    activeHiveMap: null,
-    activeHiveTiles: [],
   };
 
   let pushCrypto = null;
@@ -1290,7 +1287,7 @@
     };
   }
 
-  // ---------------- TAB 5: TRAINS & HIVE MAP ----------------
+  // ---------------- TAB 5: TRAINS ----------------
 
   const REST_OFFICERS_KEY = "ryse_rest_officers_v1";
 
@@ -1446,22 +1443,20 @@
       const b = e.target.closest("[data-del-train]");
       if (!b) return;
       await apiPost({ action: "entity_delete", secret: state.secret, sheet: "TrainRosters", id: b.dataset.delTrain });
-      renderTrainsAndHiveAdmin();
+      renderTrainsAdmin();
     };
   }
 
-  async function renderTrainsAndHiveAdmin() {
+  async function renderTrainsAdmin() {
     const eng = await getTrainEngine();
     syncTemplateUi();
     populateRestOfficerSelects();
 
-    const [trMod, hvMod, starMod] = await Promise.all([
+    const [trMod, starMod] = await Promise.all([
       apiGet({ action: "module", name: "trains" }),
-      apiGet({ action: "module", name: "hive" }),
       apiGet({ action: "module", name: "alliance_star" }).catch(() => null),
     ]);
     state.trains = trMod.rosters || [];
-    state.hiveMaps = hvMod.maps || [];
     if (starMod && starMod.ok) state.starModule = starMod;
 
     // Populate Alliance Star week selector & default Sunday start date
@@ -1481,43 +1476,6 @@
     if (!$("#trainWeekStart").value) $("#trainWeekStart").value = eng.nextSundayIso();
 
     await renderAdminTrainCards();
-
-    const hSel = $("#adminHiveSelect");
-    hSel.innerHTML = state.hiveMaps.map((m) => `<option value="${esc(m.id)}">${esc(m.name || "Hive Map")}</option>`).join("");
-    if (state.hiveMaps.length) loadAdminHiveEditor(state.hiveMaps[0]);
-  }
-
-  function loadAdminHiveEditor(mapObj) {
-    state.activeHiveMap = mapObj;
-    try { state.activeHiveTiles = JSON.parse(mapObj.tiles || "[]"); } catch { state.activeHiveTiles = []; }
-    const cols = Number(mapObj.width) || (state.activeHiveTiles[0] && state.activeHiveTiles[0].length) || 30;
-    const wrap = $("#adminHiveWrap");
-    const cells = [];
-    for (let r = 0; r < state.activeHiveTiles.length; r++) {
-      for (let c = 0; c < cols; c++) {
-        const t = (state.activeHiveTiles[r] && state.activeHiveTiles[r][c]) || { label: "", type: "empty", color: "" };
-        const bg = t.color || (t.type === "member" ? "#2563eb" : "");
-        cells.push(`<div class="hive-cell editable" data-r="${r}" data-c="${c}" style="${bg ? "background:" + esc(bg) : ""}" title="${esc(t.label)}">${esc((t.label || "").slice(0, 3))}</div>`);
-      }
-    }
-    wrap.innerHTML = `<div class="hive-grid" style="grid-template-columns:repeat(${cols}, 24px);">${cells.join("")}</div>`;
-    wrap.onclick = (e) => {
-      const cell = e.target.closest(".hive-cell");
-      if (!cell) return;
-      const r = Number(cell.dataset.r), c = Number(cell.dataset.c);
-      if (e.shiftKey) {
-        state.activeHiveTiles[r][c] = { label: "", type: "empty", color: "", groupId: null };
-        cell.style.background = "";
-        cell.textContent = "";
-      } else {
-        const lbl = $("#hiveBrushLabel").value.trim();
-        const col = $("#hiveBrushColor").value;
-        state.activeHiveTiles[r][c] = { label: lbl, type: lbl ? "member" : "zone", color: col, groupId: null };
-        cell.style.background = col;
-        cell.textContent = lbl.slice(0, 3);
-        cell.title = lbl;
-      }
-    };
   }
 
   async function fetchTrainSources(forceRefresh = false) {
@@ -1691,7 +1649,7 @@
       $("#trainPreviewPanel").classList.add("hidden");
       $("#rerollTrainsBtn").classList.add("hidden");
       setStatus("#trainStatus", msg, "ok");
-      renderTrainsAndHiveAdmin();
+      renderTrainsAdmin();
     } catch (err) {
       setStatus("#trainStatus", "Save error: " + (err.message || err), "err");
     } finally {
@@ -1784,7 +1742,7 @@
     if (tab === "push") reloadPushSubscribers();
     if (tab === "vacations") renderVacationsAdminTab();
     if (tab === "roster") renderRosterAdminTab();
-    if (tab === "trains") renderTrainsAndHiveAdmin();
+    if (tab === "trains") renderTrainsAdmin();
     if (tab === "gov") renderGovTab();
   }
 
@@ -2001,7 +1959,7 @@
       renderRosterAdminTab();
     };
 
-    // Trains & Hive
+    // Trains
     $("#trainTemplateTabs").addEventListener("click", (e) => {
       const b = e.target.closest(".seg-btn");
       if (!b) return;
@@ -2056,7 +2014,7 @@
         msg += ` Push sent to ${pr.sent}/${pr.total} devices.`;
       }
       setStatus("#trainStatus", msg, res.ok ? "ok" : "err");
-      renderTrainsAndHiveAdmin();
+      renderTrainsAdmin();
     }
     $("#saveTrainBtn").onclick = () => saveSingleTrain(false);
     $("#notifyTrainBtn").onclick = () => saveSingleTrain(true);
@@ -2102,19 +2060,6 @@
       }
       navigator.clipboard?.writeText(lines.join("\n"));
       setStatus("#trainStatus", `Copied ${source.length} trains (with TZs, local times & rules) to clipboard!`, "ok");
-    };
-    $("#adminHiveSelect").onchange = () => {
-      const m = state.hiveMaps.find((x) => x.id === $("#adminHiveSelect").value);
-      if (m) loadAdminHiveEditor(m);
-    };
-    $("#saveHiveBtn").onclick = async () => {
-      if (!state.activeHiveMap) return;
-      setStatus("#hiveStatus", "Saving hive map…");
-      const r = await apiPost({
-        action: "entity_upsert", secret: state.secret, sheet: "HiveMaps",
-        record: { id: state.activeHiveMap.id, tiles: JSON.stringify(state.activeHiveTiles) },
-      });
-      setStatus("#hiveStatus", r.ok ? "Hive map saved!" : r.error, r.ok ? "ok" : "err");
     };
 
     // Governance

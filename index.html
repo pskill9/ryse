@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>[RYsE] Rise of Dominion · Server 2254 HQ</title>
-<meta name="description" content="Headquarters for [RYsE] Rise of Dominion (Server 2254), a Last War: Survival alliance. Roster power tracking, VS performance, donations, events, trains, hive map and member push alerts.">
+<meta name="description" content="Headquarters for [RYsE] Rise of Dominion (Server 2254), a Last War: Survival alliance. Roster power tracking, VS performance, donations, events, trains, weekly reports and member push alerts.">
 <meta name="theme-color" content="#0e1830">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -67,7 +67,7 @@
   <button class="nav-tab" data-tab="donations" role="tab" aria-selected="false">🏛️ Donations &amp; Kills</button>
   <button class="nav-tab" data-tab="events" role="tab" aria-selected="false">🌪️ Events</button>
   <button class="nav-tab" data-tab="trains" role="tab" aria-selected="false">🚂 Trains</button>
-  <button class="nav-tab" data-tab="hive" role="tab" aria-selected="false">🗺️ Hive &amp; Reports</button>
+  <button class="nav-tab" data-tab="reports" role="tab" aria-selected="false">📄 Reports</button>
 </nav>
 
 <div class="banner banner-error hidden" id="errorBanner"></div>
@@ -444,20 +444,9 @@
     </section>
   </div>
 
-  <!-- ===================== TAB 7: HIVE & REPORTS ===================== -->
-  <div class="tab-view hidden" id="view-hive">
+  <!-- ===================== TAB 7: REPORTS ===================== -->
+  <div class="tab-view hidden" id="view-reports">
     <section class="section" style="margin-top:0;">
-      <div class="section-head">
-        <h2 class="section-title">Alliance Hive Maps</h2>
-        <select id="hiveMapSelect" aria-label="Select Hive Map"></select>
-      </div>
-      <div class="panel">
-        <p class="hint" id="hiveMapDesc" style="margin-top:0;margin-bottom:10px;"></p>
-        <div class="hive-wrap" id="hiveMapWrap"></div>
-      </div>
-    </section>
-
-    <section class="section">
       <div class="section-head"><h2 class="section-title">Weekly Reports Archive</h2></div>
       <div class="grid-2">
         <div class="panel">
