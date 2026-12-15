@@ -1364,6 +1364,30 @@
     return null;
   }
 
+  function formatViewerLocalTime(serverTime, isoDate) {
+    const m = String(serverTime || "12:00").match(/^(\d{1,2}):(\d{2})/);
+    const sHour = m ? Number(m[1]) : 12;
+    const sMin = m ? Number(m[2]) : 0;
+    const baseDate = dateOnly(isoDate) || new Date().toISOString().slice(0, 10);
+    const utcMs = Date.parse(`${baseDate}T00:00:00Z`) + ((sHour + 2) * 60 + sMin) * 60000;
+    const dt = new Date(utcMs);
+    if (isNaN(dt.getTime())) return "";
+    try {
+      const timeStr = new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(dt);
+      const locDate = new Intl.DateTimeFormat("en-CA", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(dt);
+      const shift = locDate > baseDate ? " (+1d)" : locDate < baseDate ? " (-1d)" : "";
+      return timeStr + shift;
+    } catch {
+      return dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+  }
+
   function formatLocalTrainTime(serverTime, offsetHrs) {
     if (offsetHrs === null || offsetHrs === undefined) return "";
     const m = String(serverTime || "12:00").match(/^(\d{1,2}):(\d{2})/);
@@ -1459,8 +1483,10 @@
       });
 
     const detectedTpl = weekTrains.map((t) => parseTrainCriteria(t.notes).template).find(Boolean) || "Weekly Schedule";
+    const t1Yours = formatViewerLocalTime("12:00", weekSun);
+    const t2Yours = formatViewerLocalTime("18:00", weekSun);
     if (banner) {
-      banner.innerHTML = `<strong>${esc(detectedTpl)}</strong> · Sun <strong>${esc(weekSun)}</strong> → Sat <strong>${esc(weekSat)}</strong> · Train 1: <strong>12:00 Server</strong> (14:00 UTC) · Train 2: <strong>18:00 Server</strong> (20:00 UTC)`;
+      banner.innerHTML = `<strong>${esc(detectedTpl)}</strong> · Sun <strong>${esc(weekSun)}</strong> → Sat <strong>${esc(weekSat)}</strong> · Train 1: <strong>12:00 Server</strong> (${esc(t1Yours || "14:00 UTC")} your time) · Train 2: <strong>18:00 Server</strong> (${esc(t2Yours || "20:00 UTC")} your time)`;
     }
     if (badges) {
       badges.innerHTML = `
@@ -1481,10 +1507,11 @@
     const orderedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
 
     const renderSingleTrain = (t, idxInDay) => {
+      const dt = dateOnly(t.train_date);
       const dep = t.departure_time || (String(t.id || "").endsWith("_t2") ? "18:00" : idxInDay === 1 ? "18:00" : "12:00");
       const isT2 = String(t.id || "").endsWith("_t2") || String(dep).startsWith("18");
       const tNum = isT2 ? 2 : 1;
-      const utcLbl = isT2 ? "20:00 UTC" : "14:00 UTC";
+      const viewerLocal = formatViewerLocalTime(dep, dt);
       const cm = lookupTrainMember(t.conductor_id, t.conductor_name);
       const vm = lookupTrainMember(t.vip_id, t.vip_name);
       const cOff = parseUtcOffsetHrs(cm && cm.timezone);
@@ -1507,7 +1534,7 @@
 
       return `<div class="train-card">
         <div class="train-card-head">
-          <span class="pill-tag ${isT2 ? "pill-excused" : "pill-info"}">🚂 Train ${tNum} · ${esc(dep)} Server (${utcLbl})</span>
+          <span class="pill-tag ${isT2 ? "pill-excused" : "pill-info"}">🚂 Train ${tNum} · ${esc(dep)} Server${viewerLocal ? ` · ${esc(viewerLocal)}` : ""}</span>
           <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             ${tzGapPill}
             <span class="pill-tag ${prot.isGuardian ? "pill-excused" : "pill-pass"}">🛡️ ${esc(prot.full)}</span>

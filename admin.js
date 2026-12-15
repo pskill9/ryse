@@ -1333,6 +1333,30 @@
     };
   }
 
+  function formatViewerLocalTime(serverTime, isoDate) {
+    const m = String(serverTime || "12:00").match(/^(\d{1,2}):(\d{2})/);
+    const sHour = m ? Number(m[1]) : 12;
+    const sMin = m ? Number(m[2]) : 0;
+    const baseDate = dateOnly(isoDate) || todayIso();
+    const utcMs = Date.parse(`${baseDate}T00:00:00Z`) + ((sHour + 2) * 60 + sMin) * 60000;
+    const dt = new Date(utcMs);
+    if (isNaN(dt.getTime())) return "";
+    try {
+      const timeStr = new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(dt);
+      const locDate = new Intl.DateTimeFormat("en-CA", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(dt);
+      const shift = locDate > baseDate ? " (+1d)" : locDate < baseDate ? " (-1d)" : "";
+      return timeStr + shift;
+    } catch {
+      return dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+  }
+
   function fmtTzGapBadgeFromDiff(diff) {
     if (diff === null || diff === undefined) return `<span class="pill-tag pill-info">TZ N/A</span>`;
     if (diff === 0) return `<span class="pill-tag pill-pass">🕒 Same TZ</span>`;
@@ -1410,6 +1434,7 @@
       const vOff = eng.parseUtcOffsetHours(vm && vm.timezone);
       const diff = (t.conductor_name && t.vip_name) ? eng.tzCircularDiff(cOff, vOff) : null;
       const dep = t.departure_time || "12:00";
+      const viewerLoc = formatViewerLocalTime(dep, dt);
       const cLoc = eng.formatLocalDepartureTime(dep, cOff);
       const vLoc = eng.formatLocalDepartureTime(dep, vOff);
       const prot = eng.computeProtectionHint(cm, vm);
@@ -1417,7 +1442,7 @@
       return `
       <div class="train-card">
         <div class="train-card-head">
-          <span class="train-date">🚂 ${esc(dayLbl)} ${esc(dt)} · ${isT1 ? "T1" : "T2"} (${esc(dep)})</span>
+          <span class="train-date">🚂 ${esc(dayLbl)} ${esc(dt)} · ${isT1 ? "T1" : "T2"} (${esc(dep)} Server${viewerLoc ? ` · ${esc(viewerLoc)}` : ""})</span>
           <div class="picker-row" style="gap:6px;">
             ${(t.conductor_name && t.vip_name) ? fmtTzGapBadgeFromDiff(diff) : ""}
             <button type="button" class="btn-danger btn-sm" data-del-train="${esc(t.id)}">Delete</button>
@@ -1509,11 +1534,14 @@
       `Sources: Alliance Star ${sched.sources.starEventDate || "latest"} · VS & Donations Wk ${sched.sources.vsWeek || "latest"} · DS ${sched.sources.dsEventDate || "latest"} · Avg ΔTZ: ±${avgDiff}h` +
       (sched.vacationSkippedCount ? ` · ${sched.vacationSkippedCount} on vacation excluded` : "");
 
-    $("#trainPreviewTable tbody").innerHTML = sched.trains.map((t, idx) => `
+    $("#trainPreviewTable tbody").innerHTML = sched.trains.map((t, idx) => {
+      const viewerLoc = formatViewerLocalTime(t.depTime, t.dt);
+      return `
       <tr data-tr-idx="${idx}">
         <td class="mono" style="white-space:nowrap;">
           <div><strong>${esc(t.dayLbl)}</strong> ${esc(t.dt)}</div>
           <span class="pill-tag ${t.trainNum === 1 ? "pill-info" : "pill-excused"}">Train ${t.trainNum} · ${esc(t.depTime)} Server</span>
+          ${viewerLoc ? `<div class="hint" style="margin:3px 0 0;">Your time: <strong>${esc(viewerLoc)}</strong></div>` : ""}
         </td>
         <td>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
@@ -1533,7 +1561,8 @@
           <div style="margin-bottom:4px;">${fmtTzGapBadgeFromDiff(t.diff)}</div>
           <span class="pill-tag ${t.protection.short.includes("Guardian") ? "pill-excused" : "pill-pass"}">🛡️ ${esc(t.protection.full)}</span>
         </td>
-      </tr>`).join("");
+      </tr>`;
+    }).join("");
 
     $$("#trainPreviewTable tbody tr").forEach((tr) => {
       const idx = Number(tr.dataset.trIdx);
