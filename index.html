@@ -434,9 +434,13 @@
   <div class="tab-view hidden" id="view-trains">
     <section class="section" style="margin-top:0;">
       <div class="section-head">
-        <h2 class="section-title">Alliance Train Schedule</h2>
+        <div>
+          <h2 class="section-title" style="margin-bottom:4px;">Alliance Train Schedule</h2>
+          <p class="hint" id="trainWeekBanner" style="margin:0;">Latest week's schedule · Train 1: 12:00 Server (14:00 UTC) · Train 2: 18:00 Server (20:00 UTC) · MUST make the train Gold</p>
+        </div>
+        <div class="head-controls" id="trainHeaderBadges"></div>
       </div>
-      <div class="train-grid" id="trainGrid"></div>
+      <div class="train-days" id="trainGrid"></div>
     </section>
   </div>
 

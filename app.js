@@ -1353,6 +1353,33 @@
     return null;
   }
 
+  function formatLocalTrainTime(serverTime, offsetHrs) {
+    if (offsetHrs === null || offsetHrs === undefined) return "";
+    const m = String(serverTime || "12:00").match(/^(\d{1,2}):(\d{2})/);
+    const sHour = m ? Number(m[1]) : 12;
+    const sMin = m ? Number(m[2]) : 0;
+    // Server time is GMT-2
+    const utcMin = (sHour + 2) * 60 + sMin;
+    let locMin = Math.round(utcMin + offsetHrs * 60);
+    let shift = "";
+    if (locMin >= 1440) { locMin -= 1440; shift = "+1d"; }
+    else if (locMin < 0) { locMin += 1440; shift = "-1d"; }
+    return `${String(Math.floor(locMin / 60) % 24).padStart(2, "0")}:${String(locMin % 60).padStart(2, "0")}${shift}`;
+  }
+
+  function sundayOf(iso) {
+    const dt = dateOnly(iso);
+    if (!dt) return "";
+    const d = new Date(dt + "T00:00:00Z");
+    if (isNaN(d.getTime())) return "";
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    return d.toISOString().slice(0, 10);
+  }
+
+  function addDays(iso, n) {
+    return new Date(Date.parse(dateOnly(iso) + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  }
+
   function lookupTrainMember(id, name) {
     if (id && state.memberById.has(String(id))) return state.memberById.get(String(id));
     if (name && state.memberByName.has(normalizeKey(name))) return state.memberByName.get(normalizeKey(name));
@@ -1365,47 +1392,152 @@
     return null;
   }
 
+  function computeTrainProtection(cm, vm, notes) {
+    const n = String(notes || "");
+    if (/Select Guardian/i.test(n)) return { short: "Select Guardian", full: "Select Guardian Protector", isGuardian: true };
+    if (/Select VIP/i.test(n)) return { short: "Select VIP", full: "Select VIP", isGuardian: false };
+    if (!cm || !vm) return { short: "Select VIP", full: "Select VIP", isGuardian: false };
+    const useThp = cm.thpNum > 0 && vm.thpNum > 0;
+    const cStr = useThp ? cm.thpNum : cm.powerNum;
+    const vStr = useThp ? vm.thpNum : vm.powerNum;
+    if (vStr > cStr) return { short: "Select Guardian", full: "Select Guardian Protector", isGuardian: true };
+    return { short: "Select VIP", full: "Select VIP", isGuardian: false };
+  }
+
+  function parseTrainCriteria(notes) {
+    const n = String(notes || "");
+    const cMatch = n.match(/C:\s*([^|]+)/i);
+    const vMatch = n.match(/VIP:\s*([^|]+)/i);
+    const tplMatch = n.match(/^(Competition Week|Rest Week)/i);
+    return {
+      template: tplMatch ? tplMatch[1] : "",
+      cCrit: cMatch ? cMatch[1].trim() : "",
+      vCrit: vMatch ? vMatch[1].trim() : "",
+    };
+  }
+
   async function renderTrainsTab() {
     const mod = await ensureModule("trains");
-    const rosters = (mod.rosters || []).slice().sort((a, b) => String(b.train_date).localeCompare(String(a.train_date)));
+    const allRosters = (mod.rosters || []).filter((r) => dateOnly(r.train_date));
     const grid = $("#trainGrid");
-    if (!rosters.length) {
+    const banner = $("#trainWeekBanner");
+    const badges = $("#trainHeaderBadges");
+
+    if (!allRosters.length) {
+      if (badges) badges.innerHTML = "";
       grid.innerHTML = `<div class="panel"><p class="muted">No train rosters scheduled yet.</p></div>`;
       return;
     }
-    grid.innerHTML = rosters.map((t) => {
-      let riders = [];
-      try { riders = JSON.parse(t.riders || "[]"); } catch {}
-      const riderNames = riders.map((r) => (typeof r === "string" ? r : r.member_name || r.name)).filter(Boolean);
+
+    // ONLY display the latest scheduled week (Sunday–Saturday containing the most recent train_date)
+    const sortedDesc = allRosters.slice().sort((a, b) => dateOnly(b.train_date).localeCompare(dateOnly(a.train_date)));
+    const latestDt = dateOnly(sortedDesc[0].train_date);
+    const weekSun = sundayOf(latestDt);
+    const weekSat = addDays(weekSun, 6);
+    const weekTrains = allRosters
+      .filter((r) => {
+        const dt = dateOnly(r.train_date);
+        return dt >= weekSun && dt <= weekSat;
+      })
+      .sort((a, b) => {
+        const dc = dateOnly(a.train_date).localeCompare(dateOnly(b.train_date));
+        if (dc !== 0) return dc;
+        const aT = String(a.id || "").endsWith("_t2") || String(a.departure_time || "").startsWith("18") ? 2 : 1;
+        const bT = String(b.id || "").endsWith("_t2") || String(b.departure_time || "").startsWith("18") ? 2 : 1;
+        return aT - bT;
+      });
+
+    const detectedTpl = weekTrains.map((t) => parseTrainCriteria(t.notes).template).find(Boolean) || "Weekly Schedule";
+    if (banner) {
+      banner.innerHTML = `<strong>${esc(detectedTpl)}</strong> · Sun <strong>${esc(weekSun)}</strong> → Sat <strong>${esc(weekSat)}</strong> · Train 1: <strong>12:00 Server</strong> (14:00 UTC) · Train 2: <strong>18:00 Server</strong> (20:00 UTC)`;
+    }
+    if (badges) {
+      badges.innerHTML = `
+        <span class="pill-tag pill-excused">✨ MUST Make Train Gold</span>
+        <span class="pill-tag pill-info">🚂 ${weekTrains.length} Trains This Week</span>
+      `;
+    }
+
+    // Group by day Sunday -> Saturday
+    const byDate = new Map();
+    for (const t of weekTrains) {
+      const dt = dateOnly(t.train_date);
+      if (!byDate.has(dt)) byDate.set(dt, []);
+      byDate.get(dt).push(t);
+    }
+
+    const fullDayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const orderedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
+
+    const renderSingleTrain = (t, idxInDay) => {
+      const dep = t.departure_time || (String(t.id || "").endsWith("_t2") ? "18:00" : idxInDay === 1 ? "18:00" : "12:00");
+      const isT2 = String(t.id || "").endsWith("_t2") || String(dep).startsWith("18");
+      const tNum = isT2 ? 2 : 1;
+      const utcLbl = isT2 ? "20:00 UTC" : "14:00 UTC";
       const cm = lookupTrainMember(t.conductor_id, t.conductor_name);
       const vm = lookupTrainMember(t.vip_id, t.vip_name);
       const cOff = parseUtcOffsetHrs(cm && cm.timezone);
       const vOff = parseUtcOffsetHrs(vm && vm.timezone);
+      const cLoc = formatLocalTrainTime(dep, cOff);
+      const vLoc = formatLocalTrainTime(dep, vOff);
+      const prot = computeTrainProtection(cm, vm, t.notes);
+      const crit = parseTrainCriteria(t.notes);
+
       let tzGapPill = "";
       if (t.conductor_name && t.vip_name && cOff !== null && vOff !== null) {
         const d = Math.round(Math.min(Math.abs(cOff - vOff), 24 - Math.abs(cOff - vOff)) * 10) / 10;
         const cls = d <= 2 ? "pill-pass" : d <= 4 ? "pill-excused" : "pill-fail";
-        tzGapPill = `<span class="pill-tag ${cls}">${d === 0 ? "🕒 Same TZ" : `🕒 ±${d}h`}</span>`;
+        tzGapPill = `<span class="pill-tag ${cls}">${d === 0 ? "🕒 Same TZ" : `🕒 ΔTZ ±${d}h`}</span>`;
       }
+
+      let riders = [];
+      try { riders = JSON.parse(t.riders || "[]"); } catch {}
+      const riderNames = riders.map((r) => (typeof r === "string" ? r : r.member_name || r.name)).filter(Boolean);
+
       return `<div class="train-card">
         <div class="train-card-head">
-          <span class="train-date">🚂 ${esc(dateOnly(t.train_date))}</span>
-          <span style="display:flex;gap:6px;align-items:center;">
+          <span class="pill-tag ${isT2 ? "pill-excused" : "pill-info"}">🚂 Train ${tNum} · ${esc(dep)} Server (${utcLbl})</span>
+          <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             ${tzGapPill}
-            <span class="pill-tag pill-info">${esc(t.departure_time || "20:00")}</span>
+            <span class="pill-tag ${prot.isGuardian ? "pill-excused" : "pill-pass"}">🛡️ ${esc(prot.full)}</span>
           </span>
         </div>
-        <div style="font-weight:700;margin-bottom:6px;">${esc(t.train_name || "Alliance Train")}</div>
-        <div class="train-slot">
-          <span class="muted">Conductor</span>
-          <span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong>${cm && cm.timezone ? ` <span class="pill-tag pill-info">${esc(cm.timezone)}</span>` : ""}</span>
+        <div class="train-slot clickable" data-open-member="${esc(cm ? cm.id : (t.conductor_id || ""))}" data-open-name="${esc(t.conductor_name || "")}">
+          <div>
+            <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">Conductor${crit.cCrit ? ` · ${esc(crit.cCrit)}` : ""}</div>
+            <div class="cmd-cell" style="margin-top:3px;">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "TBD")}</strong></div>
+          </div>
+          <div style="text-align:right;">
+            ${cm && cm.timezone ? `<span class="pill-tag pill-info">${esc(cm.timezone)}</span>` : ""}
+            ${cLoc ? `<div class="mono muted" style="font-size:11.5px;margin-top:3px;">${esc(cLoc)} local</div>` : ""}
+          </div>
         </div>
-        <div class="train-slot">
-          <span class="muted">VIP</span>
-          <span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong>${vm && vm.timezone ? ` <span class="pill-tag pill-info">${esc(vm.timezone)}</span>` : ""}</span>
+        <div class="train-slot clickable" data-open-member="${esc(vm ? vm.id : (t.vip_id || ""))}" data-open-name="${esc(t.vip_name || "")}">
+          <div>
+            <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">VIP${crit.vCrit ? ` · ${esc(crit.vCrit)}` : ""}</div>
+            <div class="cmd-cell" style="margin-top:3px;">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "TBD")}</strong></div>
+          </div>
+          <div style="text-align:right;">
+            ${vm && vm.timezone ? `<span class="pill-tag pill-info">${esc(vm.timezone)}</span>` : ""}
+            ${vLoc ? `<div class="mono muted" style="font-size:11.5px;margin-top:3px;">${esc(vLoc)} local</div>` : ""}
+          </div>
         </div>
-        ${riderNames.length ? `<div class="train-slot"><span class="muted">Riders (${riderNames.length})</span><span style="text-align:right;max-width:65%;font-size:12px;">${esc(riderNames.join(", "))}</span></div>` : ""}
-        ${t.notes ? `<p class="hint" style="margin-top:6px;">${esc(t.notes)}</p>` : ""}
+        ${riderNames.length ? `<div class="train-slot"><span class="muted">Riders (${riderNames.length})</span><span style="text-align:right;max-width:68%;font-size:12px;">${esc(riderNames.join(", "))}</span></div>` : ""}
+      </div>`;
+    };
+
+    grid.innerHTML = orderedDates.map((dt) => {
+      const list = byDate.get(dt) || [];
+      const dayIdx = new Date(dt + "T00:00:00Z").getUTCDay();
+      const dayName = fullDayNames[dayIdx] || dt;
+      return `<div class="train-day-card">
+        <div class="train-day-head">
+          <span class="train-date">📅 ${esc(dayName)} · ${esc(dt)}</span>
+          <span class="muted mono" style="font-size:12px;">${list.length} train${list.length > 1 ? "s" : ""}</span>
+        </div>
+        <div class="train-pair-grid">
+          ${list.map((t, i) => renderSingleTrain(t, i)).join("")}
+        </div>
       </div>`;
     }).join("");
   }

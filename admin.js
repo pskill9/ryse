@@ -29,8 +29,11 @@
     ocrStarMeta: { event_number: "", event_date: "" },
     dirtyMembers: new Map(), // memberId -> partial update obj
     trains: [],
+    trainTemplate: localStorage.getItem("ryse_train_template") || "competition",
+    showArchivedTrains: false,
     starModule: null,
-    pendingTrains: [],
+    trainSourcesCache: null,
+    pendingSchedule: null,
     hiveMaps: [],
     activeHiveMap: null,
     activeHiveTiles: [],
@@ -40,6 +43,12 @@
   async function getPushCrypto() {
     if (!pushCrypto) pushCrypto = await import("./push/crypto.js");
     return pushCrypto;
+  }
+
+  let trainEngine = null;
+  async function getTrainEngine() {
+    if (!trainEngine) trainEngine = await import("./trains-engine.js");
+    return trainEngine;
   }
 
   // ---------------- HELPERS ----------------
@@ -1283,47 +1292,55 @@
 
   // ---------------- TAB 5: TRAINS & HIVE MAP ----------------
 
-  const STAR_PRIORITY = [
-    "mvp", "alliance_champion", "star_of_desert_storm", "alliance_exercise_mvp",
-    "shining_star", "good_helper", "soldier_crusher", "guardian_defender",
-    "divine_healer", "grind_king", "doom_elite_slayer", "best_manager",
-    "alliance_sponsor", "excavator_radar",
-  ];
+  const REST_OFFICERS_KEY = "ryse_rest_officers_v1";
 
-  function parseUtcOffsetHours(tz) {
-    if (!tz) return null;
-    const s = String(tz).trim();
-    const m = s.match(/(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::(\d{2}))?/i);
-    if (m) {
-      return (m[1] === "-" ? -1 : 1) * (Number(m[2]) + Number(m[3] || 0) / 60);
+  function loadRestOfficers() {
+    try { return JSON.parse(localStorage.getItem(REST_OFFICERS_KEY) || "{}"); } catch { return {}; }
+  }
+  function saveRestOfficers(obj) {
+    try { localStorage.setItem(REST_OFFICERS_KEY, JSON.stringify(obj || {})); } catch {}
+  }
+
+  function populateRestOfficerSelects() {
+    const activeR4s = state.members
+      .filter((m) => String(m.status || "active").toLowerCase() === "active" && ["R4", "R5"].includes(String(m.rank || "").toUpperCase()))
+      .sort((a, b) => a.current_name.localeCompare(b.current_name));
+    const saved = loadRestOfficers();
+    const ids = [
+      { sel: "#offWarlord", key: "warlord", idx: 0 },
+      { sel: "#offRecruiter", key: "recruiter", idx: 1 },
+      { sel: "#offMuse", key: "muse", idx: 2 },
+      { sel: "#offButler", key: "butler", idx: 3 },
+    ];
+    const opts = activeR4s.map((m) =>
+      `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)}${m.timezone ? " · " + esc(m.timezone) : ""})</option>`
+    ).join("");
+    for (const item of ids) {
+      const el = $(item.sel);
+      if (!el) continue;
+      el.innerHTML = `<option value="">— Auto R4 —</option>` + opts;
+      if (saved[item.key] && activeR4s.some((m) => String(m.id) === String(saved[item.key]))) {
+        el.value = saved[item.key];
+      } else if (activeR4s[item.idx]) {
+        el.value = activeR4s[item.idx].id;
+      }
     }
-    try {
-      const parts = new Intl.DateTimeFormat("en-US", { timeZone: s, timeZoneName: "shortOffset" }).formatToParts(new Date());
-      const tzPart = (parts.find((p) => p.type === "timeZoneName") || {}).value || "";
-      const m2 = tzPart.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/i);
-      if (m2) return (m2[1] === "-" ? -1 : 1) * (Number(m2[2]) + Number(m2[3] || 0) / 60);
-      if (tzPart === "GMT" || tzPart === "UTC") return 0;
-    } catch {}
-    return null;
   }
 
-  function tzCircularDiff(offA, offB) {
-    if (offA === null || offB === null) return null;
-    const d = Math.abs(offA - offB);
-    return Math.round(Math.min(d, 24 - d) * 10) / 10;
+  function currentRestOfficers() {
+    return {
+      warlord: ($("#offWarlord") && $("#offWarlord").value) || "",
+      recruiter: ($("#offRecruiter") && $("#offRecruiter").value) || "",
+      muse: ($("#offMuse") && $("#offMuse").value) || "",
+      butler: ($("#offButler") && $("#offButler").value) || "",
+    };
   }
 
-  function tzCost(offA, offB) {
-    const d = tzCircularDiff(offA, offB);
-    return d === null ? 6 : d;
-  }
-
-  function fmtTzGapBadge(offA, offB) {
-    const d = tzCircularDiff(offA, offB);
-    if (d === null) return `<span class="pill-tag pill-info">TZ N/A</span>`;
-    if (d === 0) return `<span class="pill-tag pill-pass">🕒 Same TZ</span>`;
-    const cls = d <= 2 ? "pill-pass" : d <= 4 ? "pill-excused" : "pill-fail";
-    return `<span class="pill-tag ${cls}">🕒 ±${d}h</span>`;
+  function fmtTzGapBadgeFromDiff(diff) {
+    if (diff === null || diff === undefined) return `<span class="pill-tag pill-info">TZ N/A</span>`;
+    if (diff === 0) return `<span class="pill-tag pill-pass">🕒 Same TZ</span>`;
+    const cls = diff <= 2 ? "pill-pass" : diff <= 4 ? "pill-excused" : "pill-fail";
+    return `<span class="pill-tag ${cls}">🕒 ±${diff}h</span>`;
   }
 
   function lookupMemberForTrain(id, name) {
@@ -1343,74 +1360,111 @@
     return null;
   }
 
-  function isOnVacationDuring(memberId, startIso, endIso) {
-    if (!memberId) return false;
-    return (state.excused || []).some((v) => {
-      if (String(v.member_id) !== String(memberId)) return false;
-      const s = dateOnly(v.start_date || v.period_date);
-      const e = dateOnly(v.end_date || v.period_date || v.start_date);
-      return s && e && s <= endIso && e >= startIso;
+  function syncTemplateUi() {
+    $$("#trainTemplateTabs .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tpl === state.trainTemplate));
+    $("#restOfficersPanel").classList.toggle("hidden", state.trainTemplate !== "rest");
+  }
+
+  async function renderAdminTrainCards() {
+    const eng = await getTrainEngine();
+    const all = state.trains.slice().sort((a, b) => {
+      const dc = String(b.train_date).localeCompare(String(a.train_date));
+      if (dc !== 0) return dc;
+      return String(a.departure_time || "").localeCompare(String(b.departure_time || ""));
     });
-  }
 
-  // Exact minimum-total-timezone-gap perfect matching on an even list (2*N <= 14)
-  function optimalNearestTzPairs(people) {
-    const n = people.length;
-    if (n < 2) return [];
-    const dist = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (_, j) => tzCost(people[i].offset, people[j].offset))
-    );
-    const order = Array.from({ length: n }, (_, i) =>
-      Array.from({ length: n }, (_, j) => j).filter((j) => j !== i).sort((a, b) => dist[i][a] - dist[i][b])
-    );
-    let bestCost = Infinity;
-    let best = null;
-    const used = new Array(n).fill(false);
-    const cur = [];
-    function dfs(cost) {
-      if (cost >= bestCost) return;
-      let first = -1;
-      for (let i = 0; i < n; i++) { if (!used[i]) { first = i; break; } }
-      if (first === -1) { bestCost = cost; best = cur.slice(); return; }
-      used[first] = true;
-      for (const j of order[first]) {
-        if (used[j]) continue;
-        // Prefer pairing Alliance Star winners with each other or a Star+Bench rather than Bench+Bench
-        const c2 = cost + dist[first][j] + (!people[first].isStar && !people[j].isStar ? 4 : 0);
-        if (c2 >= bestCost) continue;
-        used[j] = true;
-        cur.push([first, j]);
-        dfs(c2);
-        cur.pop();
-        used[j] = false;
-      }
-      used[first] = false;
+    if (!all.length) {
+      $("#adminTrainWeekHeading").textContent = "Scheduled Trains (None yet)";
+      $("#adminTrainGrid").innerHTML = `<p class="muted">No trains scheduled yet. Click ⚡ Generate 14 Trains above.</p>`;
+      return;
     }
-    dfs(0);
-    return (best || []).map(([i, j]) => {
-      const a = people[i], b = people[j];
-      const [c, v] = a.priority <= b.priority ? [a, b] : [b, a];
-      return { c, v, diff: tzCircularDiff(c.offset, v.offset) };
-    }).sort((x, y) => x.c.priority - y.c.priority);
-  }
 
-  function nextSundayIso() {
-    const now = new Date();
-    const daysUntilSun = (7 - now.getUTCDay()) % 7 || 7;
-    return new Date(now.getTime() + daysUntilSun * 86400000).toISOString().slice(0, 10);
+    const latestDate = dateOnly(all[0].train_date);
+    const latestSun = eng.sundayOfIso(latestDate);
+    const latestSat = eng.addDaysIso(latestSun, 6);
+    const latestWeekTrains = all
+      .filter((t) => {
+        const dt = dateOnly(t.train_date);
+        return dt >= latestSun && dt <= latestSat;
+      })
+      .sort((a, b) => {
+        const dc = dateOnly(a.train_date).localeCompare(dateOnly(b.train_date));
+        if (dc !== 0) return dc;
+        return String(a.departure_time || "").localeCompare(String(b.departure_time || ""));
+      });
+
+    const showing = state.showArchivedTrains ? all : latestWeekTrains;
+    const archivedCount = all.length - latestWeekTrains.length;
+    $("#adminTrainWeekHeading").textContent = state.showArchivedTrains
+      ? `All Trains (${all.length} total)`
+      : `Latest Week (${latestSun} → ${latestSat} · ${latestWeekTrains.length} trains)`;
+    $("#toggleOldTrainsBtn").textContent = state.showArchivedTrains
+      ? "Show Latest Week Only"
+      : `Show Archived Trains (${archivedCount})`;
+    $("#toggleOldTrainsBtn").classList.toggle("hidden", archivedCount === 0);
+
+    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    $("#adminTrainGrid").innerHTML = showing.map((t) => {
+      const dt = dateOnly(t.train_date);
+      const dayLbl = dt ? dayNames[new Date(dt + "T00:00:00Z").getUTCDay()] : "";
+      const cm = lookupMemberForTrain(t.conductor_id, t.conductor_name);
+      const vm = lookupMemberForTrain(t.vip_id, t.vip_name);
+      const cOff = eng.parseUtcOffsetHours(cm && cm.timezone);
+      const vOff = eng.parseUtcOffsetHours(vm && vm.timezone);
+      const diff = (t.conductor_name && t.vip_name) ? eng.tzCircularDiff(cOff, vOff) : null;
+      const dep = t.departure_time || "12:00";
+      const cLoc = eng.formatLocalDepartureTime(dep, cOff);
+      const vLoc = eng.formatLocalDepartureTime(dep, vOff);
+      const prot = eng.computeProtectionHint(cm, vm);
+      const isT1 = String(dep).startsWith("12") || String(t.id || "").endsWith("_t1");
+      return `
+      <div class="train-card">
+        <div class="train-card-head">
+          <span class="train-date">🚂 ${esc(dayLbl)} ${esc(dt)} · ${isT1 ? "T1" : "T2"} (${esc(dep)})</span>
+          <div class="picker-row" style="gap:6px;">
+            ${(t.conductor_name && t.vip_name) ? fmtTzGapBadgeFromDiff(diff) : ""}
+            <button type="button" class="btn-danger btn-sm" data-del-train="${esc(t.id)}">Delete</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+          <strong>${esc(t.train_name || "Alliance Train")}</strong>
+          <span class="pill-tag ${prot.short.includes("Guardian") ? "pill-excused" : "pill-pass"}">🛡️ ${esc(prot.full)}</span>
+        </div>
+        <div class="train-slot">
+          <span class="muted">Conductor</span>
+          <span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong>${cm && cm.timezone ? ` <span class="pill-tag pill-info">${esc(cm.timezone)}${cLoc ? " · " + esc(cLoc) : ""}</span>` : ""}</span>
+        </div>
+        <div class="train-slot">
+          <span class="muted">VIP</span>
+          <span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong>${vm && vm.timezone ? ` <span class="pill-tag pill-info">${esc(vm.timezone)}${vLoc ? " · " + esc(vLoc) : ""}</span>` : ""}</span>
+        </div>
+        ${t.notes ? `<p class="hint" style="margin-top:6px;margin-bottom:0;">${esc(t.notes)}</p>` : ""}
+      </div>`;
+    }).join("") || `<p class="muted">No trains in this view.</p>`;
+
+    $("#adminTrainGrid").onclick = async (e) => {
+      const b = e.target.closest("[data-del-train]");
+      if (!b) return;
+      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "TrainRosters", id: b.dataset.delTrain });
+      renderTrainsAndHiveAdmin();
+    };
   }
 
   async function renderTrainsAndHiveAdmin() {
+    const eng = await getTrainEngine();
+    syncTemplateUi();
+    populateRestOfficerSelects();
+
     const [trMod, hvMod, starMod] = await Promise.all([
       apiGet({ action: "module", name: "trains" }),
       apiGet({ action: "module", name: "hive" }),
       apiGet({ action: "module", name: "alliance_star" }).catch(() => null),
     ]);
-    state.trains = (trMod.rosters || []).slice().sort((a, b) => String(b.train_date).localeCompare(String(a.train_date)));
+    state.trains = trMod.rosters || [];
     state.hiveMaps = hvMod.maps || [];
     if (starMod && starMod.ok) state.starModule = starMod;
 
-    // Populate Alliance Star week selector & default start date
+    // Populate Alliance Star week selector & default Sunday start date
     const sSel = $("#trainStarEventSelect");
     const dates = (state.starModule && state.starModule.dates) || [];
     const allAwards = (state.starModule && state.starModule.awards) || [];
@@ -1419,46 +1473,14 @@
       ? dates.map((dt) => {
           const sample = allAwards.find((a) => a.event_date === dt) || {};
           const evLbl = sample.event_number ? `⭐ Event #${sample.event_number} · ` : "⭐ ";
-          return `<option value="${esc(dt)}">${esc(evLbl + dt)}</option>`;
+          const wkLbl = sample.week_of ? ` (Wk ${sample.week_of})` : "";
+          return `<option value="${esc(dt)}">${esc(evLbl + dt + wkLbl)}</option>`;
         }).join("")
-      : `<option value="">No Alliance Star weeks synced</option>`;
+      : `<option value="">Latest Available Data</option>`;
     if (prevVal && dates.includes(prevVal)) sSel.value = prevVal;
-    if (!$("#trainWeekStart").value) $("#trainWeekStart").value = nextSundayIso();
+    if (!$("#trainWeekStart").value) $("#trainWeekStart").value = eng.nextSundayIso();
 
-    $("#adminTrainGrid").innerHTML = state.trains.map((t) => {
-      const cm = lookupMemberForTrain(t.conductor_id, t.conductor_name);
-      const vm = lookupMemberForTrain(t.vip_id, t.vip_name);
-      const cOff = parseUtcOffsetHours(cm && cm.timezone);
-      const vOff = parseUtcOffsetHours(vm && vm.timezone);
-      const gapHtml = (t.conductor_name && t.vip_name) ? fmtTzGapBadge(cOff, vOff) : "";
-      return `
-      <div class="train-card">
-        <div class="train-card-head">
-          <span class="train-date">🚂 ${esc(dateOnly(t.train_date))}</span>
-          <div class="picker-row" style="gap:6px;">
-            ${gapHtml}
-            <button type="button" class="btn-danger btn-sm" data-del-train="${esc(t.id)}">Delete</button>
-          </div>
-        </div>
-        <div style="margin-bottom:6px;"><strong>${esc(t.train_name || "Alliance Train")}</strong> · ${esc(t.departure_time || "20:00")}</div>
-        <div class="train-slot">
-          <span class="muted">Conductor</span>
-          <span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong>${cm && cm.timezone ? ` <span class="pill-tag pill-info">${esc(cm.timezone)}</span>` : ""}</span>
-        </div>
-        <div class="train-slot">
-          <span class="muted">VIP</span>
-          <span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong>${vm && vm.timezone ? ` <span class="pill-tag pill-info">${esc(vm.timezone)}</span>` : ""}</span>
-        </div>
-        ${t.notes ? `<p class="hint" style="margin-top:6px;margin-bottom:0;">${esc(t.notes)}</p>` : ""}
-      </div>`;
-    }).join("") || `<p class="muted">No trains yet.</p>`;
-
-    $("#adminTrainGrid").onclick = async (e) => {
-      const b = e.target.closest("[data-del-train]");
-      if (!b) return;
-      await apiPost({ action: "entity_delete", secret: state.secret, sheet: "TrainRosters", id: b.dataset.delTrain });
-      renderTrainsAndHiveAdmin();
-    };
+    await renderAdminTrainCards();
 
     const hSel = $("#adminHiveSelect");
     hSel.innerHTML = state.hiveMaps.map((m) => `<option value="${esc(m.id)}">${esc(m.name || "Hive Map")}</option>`).join("");
@@ -1498,226 +1520,176 @@
     };
   }
 
-  async function autoGenerateNextWeekTrains() {
-    setStatus("#trainStatus", "Reading Alliance Star winners & member timezones from Google Sheets…");
-    let starMod = state.starModule;
-    try {
-      starMod = await apiGet({ action: "module", name: "alliance_star" });
-      if (starMod && starMod.ok) state.starModule = starMod;
-    } catch {}
+  async function fetchTrainSources(forceRefresh = false) {
+    if (state.trainSourcesCache && !forceRefresh) return state.trainSourcesCache;
+    const [vs, don, ds, star] = await Promise.all([
+      apiGet({ action: "module", name: "vs", week: "all" }),
+      apiGet({ action: "module", name: "donations", week: "all" }),
+      apiGet({ action: "module", name: "desert_storm" }),
+      apiGet({ action: "module", name: "alliance_star" }),
+    ]);
+    state.starModule = star;
+    state.trainSourcesCache = { vs, don, ds, star };
+    return state.trainSourcesCache;
+  }
 
-    const chosenEventDate = $("#trainStarEventSelect").value || (starMod && starMod.dates && starMod.dates[0]) || "";
-    const startIso = $("#trainWeekStart").value || nextSundayIso();
-    const startMs = Date.parse(startIso + "T00:00:00Z");
-    const endIso = new Date(startMs + 6 * 86400000).toISOString().slice(0, 10);
+  async function renderTrainPreviewTable() {
+    const sched = state.pendingSchedule;
+    if (!sched || !sched.trains.length) return;
+    const eng = await getTrainEngine();
+    const eligibleMembers = state.members
+      .filter((m) => String(m.status || "active").toLowerCase() === "active" && ["R5", "R4", "R3"].includes(String(m.rank || "").toUpperCase()))
+      .sort((a, b) => a.current_name.localeCompare(b.current_name));
+    const memOptions = `<option value="">— Unassigned —</option>` + eligibleMembers.map((m) =>
+      `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)}${m.timezone ? " · " + esc(m.timezone) : ""})</option>`
+    ).join("");
 
-    // 1. Collect all unique active, non-vacation Alliance Star winners from the selected event
-    const allAwards = (starMod && starMod.awards) || [];
-    const wkAwards = chosenEventDate
-      ? allAwards
-          .filter((a) => a.event_date === chosenEventDate)
-          .sort((a, b) => {
-            const pa = STAR_PRIORITY.indexOf(a.award_key);
-            const pb = STAR_PRIORITY.indexOf(b.award_key);
-            return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
-          })
-      : [];
-    const evNum = (wkAwards[0] && wkAwards[0].event_number) || "";
-
-    const seen = new Map();
-    const skippedVac = [];
-    let prio = 0;
-    for (const a of wkAwards) {
-      const mem = lookupMemberForTrain(a.member_id, a.member_name);
-      if (mem && String(mem.status || "active").toLowerCase() === "former") continue;
-      if (mem && isOnVacationDuring(mem.id, startIso, endIso)) {
-        if (!skippedVac.includes(mem.current_name)) skippedVac.push(mem.current_name);
-        continue;
-      }
-      const key = mem ? String(mem.id) : ("n:" + normalizeKey(a.member_name));
-      if (!seen.has(key)) {
-        seen.set(key, {
-          key,
-          id: mem ? String(mem.id) : String(a.member_id || ""),
-          name: mem ? mem.current_name : a.member_name,
-          tz: (mem && mem.timezone) || "",
-          offset: parseUtcOffsetHours(mem && mem.timezone),
-          reasons: [],
-          isStar: true,
-          priority: prio++,
-        });
-      }
-      const title = a.award_title || a.award_key;
-      if (!seen.get(key).reasons.includes(title)) seen.get(key).reasons.push(title);
-    }
-
-    const pool = [...seen.values()].slice(0, 14);
-
-    // 2. Build ranked bench of active, non-vacation top VS & Donation performers to fill remaining slots up to 14
-    const bench = [];
-    const benchSeen = new Set(pool.map((p) => p.key));
-    const vsTop = (state.latestSummary.vsByMember || []).slice().sort((a, b) => (b.total || 0) - (a.total || 0));
-    const donTop = (state.latestSummary.donByMember || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
-
-    vsTop.slice(0, 35).forEach((x, idx) => {
-      const mem = lookupMemberForTrain(x.member_id, x.member_name);
-      if (!mem || String(mem.status || "active").toLowerCase() === "former") return;
-      if (isOnVacationDuring(mem.id, startIso, endIso)) return;
-      const k = String(mem.id);
-      if (benchSeen.has(k)) return;
-      benchSeen.add(k);
-      bench.push({
-        key: k, id: k, name: mem.current_name, tz: mem.timezone || "",
-        offset: parseUtcOffsetHours(mem.timezone), reasons: [`VS #${idx + 1}`],
-        isStar: false, rankPenalty: idx * 0.12,
-      });
-    });
-    donTop.slice(0, 25).forEach((x, idx) => {
-      const mem = lookupMemberForTrain(x.member_id, x.member_name);
-      if (!mem || String(mem.status || "active").toLowerCase() === "former") return;
-      if (isOnVacationDuring(mem.id, startIso, endIso)) return;
-      const k = String(mem.id);
-      if (benchSeen.has(k)) return;
-      benchSeen.add(k);
-      bench.push({
-        key: k, id: k, name: mem.current_name, tz: mem.timezone || "",
-        offset: parseUtcOffsetHours(mem.timezone), reasons: [`Donations #${idx + 1}`],
-        isStar: false, rankPenalty: (idx + 12) * 0.12,
-      });
-    });
-
-    // If >7 unique Star winners, pre-pair the closest (K-7) Star-Star pairs so remaining bench VIPs match unpaired Stars by TZ
-    let unpairedStars = pool.slice();
-    if (unpairedStars.length > 7) {
-      let starPairsNeeded = unpairedStars.length - 7;
-      while (starPairsNeeded > 0 && unpairedStars.length >= 2) {
-        let bestD = Infinity, bi = 0, bj = 1;
-        for (let i = 0; i < unpairedStars.length; i++) {
-          for (let j = i + 1; j < unpairedStars.length; j++) {
-            const d = tzCost(unpairedStars[i].offset, unpairedStars[j].offset);
-            if (d < bestD) { bestD = d; bi = i; bj = j; }
-          }
-        }
-        unpairedStars.splice(bj, 1);
-        unpairedStars.splice(bi, 1);
-        starPairsNeeded--;
-      }
-    }
-
-    for (const st of unpairedStars) {
-      if (pool.length >= 14 || !bench.length) break;
-      let bestScore = Infinity, bestBi = 0;
-      for (let bi = 0; bi < bench.length; bi++) {
-        const sc = tzCost(st.offset, bench[bi].offset) + bench[bi].rankPenalty;
-        if (sc < bestScore) { bestScore = sc; bestBi = bi; }
-      }
-      const chosen = bench.splice(bestBi, 1)[0];
-      chosen.priority = prio++;
-      pool.push(chosen);
-    }
-    while (pool.length < 14 && bench.length) {
-      const chosen = bench.shift();
-      chosen.priority = prio++;
-      pool.push(chosen);
-    }
-
-    // Ensure even count for perfect matching
-    if (pool.length % 2 === 1) pool.pop();
-    if (pool.length < 2) {
-      setStatus("#trainStatus", "Not enough eligible Alliance Star / VS / Donation commanders to schedule.", "err");
-      return;
-    }
-
-    // 3. Solve global minimum-timezone-gap pairing across all 7 days
-    const pairs = optimalNearestTzPairs(pool).slice(0, 7);
-    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const starTag = chosenEventDate
-      ? `⭐ ${evNum ? "Event #" + evNum + " " : ""}(${chosenEventDate})`
-      : "Weekly Leaders";
-
-    state.pendingTrains = pairs.map((p, d) => {
-      const dtObj = new Date(startMs + d * 86400000);
-      const dt = dtObj.toISOString().slice(0, 10);
-      const dayLbl = dayNames[dtObj.getUTCDay()];
-      const tzNote = p.diff === null ? "TZ N/A" : p.diff === 0 ? "Same TZ" : `ΔTZ ±${p.diff}h`;
-      const condReason = p.c.reasons.join(" + ");
-      const vipReason = p.v.reasons.join(" + ");
-      return {
-        preview: { dayLbl, cond: p.c, vip: p.v, diff: p.diff },
-        record: {
-          id: "train_" + dt,
-          train_date: dt,
-          departure_time: "20:00",
-          train_name: `${dayLbl} ${dt} RYsE Train`,
-          conductor_id: p.c.id,
-          conductor_name: p.c.name,
-          vip_id: p.v.id,
-          vip_name: p.v.name,
-          roster_type: "scheduled",
-          notes: `${starTag} · Conductor: ${condReason} · VIP: ${vipReason} · ${tzNote}`,
-        },
-      };
-    });
-
-    const knownDiffs = pairs.map((p) => p.diff).filter((d) => d !== null);
-    const totalGap = knownDiffs.reduce((s, x) => s + x, 0);
-    const avgGap = knownDiffs.length ? (totalGap / knownDiffs.length).toFixed(1) : "—";
-    const starCount = pool.filter((p) => p.isStar).length;
-
-    $("#trainPreviewTitle").textContent = `Proposed ${state.pendingTrains.length}-Day Schedule (${startIso} → ${endIso})`;
+    const knownDiffs = sched.trains.map((t) => t.diff).filter((d) => d !== null);
+    const avgDiff = knownDiffs.length ? (knownDiffs.reduce((a, b) => a + b, 0) / knownDiffs.length).toFixed(1) : "—";
+    $("#trainPreviewTitle").textContent = `${sched.templateLabel} · 14 Trains (${sched.weekStart} → ${sched.weekEnd})`;
     $("#trainPreviewSub").textContent =
-      `Source: ${starTag} (${starCount} unique Alliance Star winners + ${pool.length - starCount} nearest-TZ top VS/Donations) · Avg TZ gap: ±${avgGap}h` +
-      (skippedVac.length ? ` · Skipped on vacation: ${skippedVac.join(", ")}` : "");
+      `Sources: Alliance Star ${sched.sources.starEventDate || "latest"} · VS & Donations Wk ${sched.sources.vsWeek || "latest"} · DS ${sched.sources.dsEventDate || "latest"} · Avg ΔTZ: ±${avgDiff}h` +
+      (sched.vacationSkippedCount ? ` · ${sched.vacationSkippedCount} on vacation excluded` : "");
 
-    $("#trainPreviewTable tbody").innerHTML = state.pendingTrains.map((item) => {
-      const { dayLbl, cond, vip } = item.preview;
-      const dt = item.record.train_date;
-      return `<tr>
-        <td class="mono"><strong>${esc(dayLbl)}</strong> ${esc(dt)}</td>
-        <td>
-          <div class="cmd-cell">${avatarHtml(cond.name, "sm")}<strong>${esc(cond.name)}</strong> ${cond.tz ? `<span class="pill-tag pill-info">${esc(cond.tz)}</span>` : ""}</div>
-          <div class="hint" style="margin:3px 0 0;">${cond.reasons.map((r) => `<span class="pill-tag pill-pass" style="margin-right:4px;">⭐ ${esc(r)}</span>`).join("")}</div>
+    $("#trainPreviewTable tbody").innerHTML = sched.trains.map((t, idx) => `
+      <tr data-tr-idx="${idx}">
+        <td class="mono" style="white-space:nowrap;">
+          <div><strong>${esc(t.dayLbl)}</strong> ${esc(t.dt)}</div>
+          <span class="pill-tag ${t.trainNum === 1 ? "pill-info" : "pill-excused"}">Train ${t.trainNum} · ${esc(t.depTime)} Server</span>
         </td>
         <td>
-          <div class="cmd-cell">${avatarHtml(vip.name, "sm")}<strong style="color:var(--gold-bright)">${esc(vip.name)}</strong> ${vip.tz ? `<span class="pill-tag pill-info">${esc(vip.tz)}</span>` : ""}</div>
-          <div class="hint" style="margin:3px 0 0;">${vip.reasons.map((r) => `<span class="pill-tag ${vip.isStar ? "pill-pass" : "pill-info"}" style="margin-right:4px;">${vip.isStar ? "⭐ " : ""}${esc(r)}</span>`).join("")}</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+            <span class="pill-tag ${t.isRandomC ? "pill-excused" : "pill-pass"}">${t.isRandomC ? "🎲 " : ""}${esc(t.cCriteria)}</span>
+            ${t.conductor && t.conductor.timezone ? `<span class="pill-tag pill-info">${esc(t.conductor.timezone)}${t.cLocalTime ? " · " + esc(t.cLocalTime) + " local" : ""}</span>` : ""}
+          </div>
+          <select class="tr-cond-sel" style="min-width:210px;">${memOptions}</select>
         </td>
-        <td>${fmtTzGapBadge(cond.offset, vip.offset)}</td>
-      </tr>`;
-    }).join("");
+        <td>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+            <span class="pill-tag ${t.isRandomV ? "pill-excused" : "pill-info"}">${t.isRandomV ? "🎲 " : ""}${esc(t.vCriteria)}</span>
+            ${t.vip && t.vip.timezone ? `<span class="pill-tag pill-info">${esc(t.vip.timezone)}${t.vLocalTime ? " · " + esc(t.vLocalTime) + " local" : ""}</span>` : ""}
+          </div>
+          <select class="tr-vip-sel" style="min-width:210px;">${memOptions}</select>
+        </td>
+        <td style="white-space:nowrap;">
+          <div style="margin-bottom:4px;">${fmtTzGapBadgeFromDiff(t.diff)}</div>
+          <span class="pill-tag ${t.protection.short.includes("Guardian") ? "pill-excused" : "pill-pass"}">🛡️ ${esc(t.protection.full)}</span>
+        </td>
+      </tr>`).join("");
+
+    $$("#trainPreviewTable tbody tr").forEach((tr) => {
+      const idx = Number(tr.dataset.trIdx);
+      const t = sched.trains[idx];
+      const cSel = $(".tr-cond-sel", tr);
+      const vSel = $(".tr-vip-sel", tr);
+      if (t.conductor && t.conductor.id) cSel.value = t.conductor.id;
+      if (t.vip && t.vip.id) vSel.value = t.vip.id;
+
+      const onOverride = () => {
+        const memIdx = eng.buildMemberIndex(state.members, state.excused, sched.weekStart, sched.weekEnd);
+        const newC = cSel.value ? memIdx.resolve(cSel.value, "") : null;
+        const newV = vSel.value ? memIdx.resolve(vSel.value, "") : null;
+        sched.trains[idx] = eng.buildTrainItem({
+          dt: t.dt,
+          dayLbl: t.dayLbl,
+          trainNum: t.trainNum,
+          depTime: t.depTime,
+          templateLabel: t.templateLabel,
+          conductor: newC,
+          cCriteria: t.cCriteria,
+          vip: newV,
+          vCriteria: t.vCriteria,
+          isRandomC: t.isRandomC,
+          isRandomV: t.isRandomV,
+        });
+        renderTrainPreviewTable();
+      };
+      cSel.onchange = onOverride;
+      vSel.onchange = onOverride;
+    });
 
     $("#trainPreviewPanel").classList.remove("hidden");
-    setStatus("#trainStatus", `Preview ready (${state.pendingTrains.length} days, avg TZ gap ±${avgGap}h). Click Confirm & Save to publish to Google Sheets.`, "ok");
+    $("#rerollTrainsBtn").classList.remove("hidden");
+  }
+
+  async function autoGenerateNextWeekTrains(forceRefreshSources = false) {
+    setStatus("#trainStatus", "Fetching Alliance Star, Desert Storm, VS & Donations from Google Sheets…");
+    try {
+      const [eng, src] = await Promise.all([getTrainEngine(), fetchTrainSources(forceRefreshSources)]);
+      const chosenStarDate = $("#trainStarEventSelect").value || (src.star.dates && src.star.dates[0]) || "";
+      const starRow = (src.star.awards || []).find((a) => eng.dateOnly(a.event_date) === eng.dateOnly(chosenStarDate));
+      const matchedWeek = (starRow && eng.dateOnly(starRow.week_of)) || "";
+      const vsWeek = (matchedWeek && (src.vs.weeks || []).includes(matchedWeek))
+        ? matchedWeek
+        : ((src.vs.weeks || [])[1] || (src.vs.weeks || [])[0] || "");
+      const donWeek = (matchedWeek && (src.don.weeks || []).includes(matchedWeek))
+        ? matchedWeek
+        : ((src.don.weeks || [])[0] || "");
+
+      const startSun = eng.sundayOfIso($("#trainWeekStart").value || eng.nextSundayIso());
+      $("#trainWeekStart").value = startSun;
+
+      const officers = currentRestOfficers();
+      if (state.trainTemplate === "rest") saveRestOfficers(officers);
+
+      state.pendingSchedule = eng.generateWeeklyTrainSchedule({
+        template: state.trainTemplate,
+        weekStartSunday: startSun,
+        members: state.members,
+        excused: state.excused,
+        vsScores: src.vs.scores || [],
+        vsWeek,
+        donationScores: src.don.scores || [],
+        donationWeek: donWeek,
+        dsEvents: src.ds.events || [],
+        dsScores: src.ds.scores || [],
+        starAwards: src.star.awards || [],
+        starEventDate: chosenStarDate,
+        officers,
+      });
+
+      await renderTrainPreviewTable();
+      setStatus(
+        "#trainStatus",
+        `Generated 14 ${state.pendingSchedule.templateLabel} trains (${startSun} → ${state.pendingSchedule.weekEnd}, avg ΔTZ ±${state.pendingSchedule.avgDiff ?? "—"}h). Review/edit below & click Confirm & Save.`,
+        "ok"
+      );
+    } catch (err) {
+      setStatus("#trainStatus", "Generation error: " + (err.message || err), "err");
+    }
   }
 
   async function savePendingTrains(alsoPush = false) {
-    if (!state.pendingTrains.length) return;
-    const rosters = state.pendingTrains.map((x) => x.record);
+    const sched = state.pendingSchedule;
+    if (!sched || !sched.trains.length) return;
+    const rosters = sched.trains.map((x) => x.record);
     $("#trainPreviewSaveBtn").disabled = true;
     $("#trainPreviewSavePushBtn").disabled = true;
-    setStatus("#trainStatus", `Saving ${rosters.length} timezone-paired trains to Google Sheets…`);
+    setStatus("#trainStatus", `Saving all ${rosters.length} trains (${sched.templateLabel}) to Google Sheets…`);
     try {
       const res = await apiPost({ action: "sync_trains", secret: state.secret, rosters });
       if (!res || !res.ok) throw new Error((res && res.error) || "Sync failed");
-      let msg = `Saved ${rosters.length} weekly trains (${res.inserted || 0} new, ${res.updated || 0} updated) starting ${rosters[0].train_date}!`;
+      let msg = `Saved ${rosters.length} ${sched.templateLabel} trains (${res.inserted || 0} new, ${res.updated || 0} updated) for ${sched.weekStart} → ${sched.weekEnd}!`;
       if (alsoPush) {
         let sentTotal = 0, subTotal = 0;
-        for (const r of rosters) {
+        for (const t of sched.trains) {
+          const r = t.record;
           const subs = liveSubsForTarget("commanders", "", [r.conductor_name, r.vip_name].filter(Boolean));
           if (!subs.length) continue;
           const pr = await sendPushToSubs(subs, {
-            title: `🚂 [RYsE] Train Assignment (${r.train_date})`,
-            body: `Conductor: ${r.conductor_name} · VIP: ${r.vip_name} (${r.notes})`,
+            title: `🚂 [RYsE] Train ${t.trainNum} (${t.dayLbl} ${r.train_date} · ${r.departure_time} Server)`,
+            body: `Conductor: ${r.conductor_name} · VIP: ${r.vip_name} · ${t.protection.full} · MUST make Gold!`,
             url: "./#trains",
-            tag: "ryse-train-" + r.train_date,
+            tag: r.id,
           });
           sentTotal += pr.sent || 0;
           subTotal += pr.total || 0;
         }
         msg += ` Push sent to ${sentTotal}/${subTotal} subscribed devices.`;
       }
-      state.pendingTrains = [];
+      state.pendingSchedule = null;
       $("#trainPreviewPanel").classList.add("hidden");
+      $("#rerollTrainsBtn").classList.add("hidden");
       setStatus("#trainStatus", msg, "ok");
       renderTrainsAndHiveAdmin();
     } catch (err) {
@@ -2030,14 +2002,45 @@
     };
 
     // Trains & Hive
+    $("#trainTemplateTabs").addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-btn");
+      if (!b) return;
+      state.trainTemplate = b.dataset.tpl;
+      try { localStorage.setItem("ryse_train_template", state.trainTemplate); } catch {}
+      syncTemplateUi();
+    });
+    ["#offWarlord", "#offRecruiter", "#offMuse", "#offButler"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.onchange = () => saveRestOfficers(currentRestOfficers());
+    });
+    $("#toggleOldTrainsBtn").onclick = () => {
+      state.showArchivedTrains = !state.showArchivedTrains;
+      renderAdminTrainCards();
+    };
+
     async function saveSingleTrain(alsoPush) {
+      const eng = await getTrainEngine();
+      const dt = $("#trDate").value || todayIso();
+      const dep = $("#trTime").value || "12:00";
+      const tNum = dep.startsWith("18") ? 2 : 1;
+      const condName = $("#trConductor").value.trim();
+      const vipName = $("#trVip").value.trim();
+      const cm = lookupMemberForTrain("", condName);
+      const vm = lookupMemberForTrain("", vipName);
+      const prot = eng.computeProtectionHint(cm, vm);
+      const diff = eng.tzCircularDiff(eng.parseUtcOffsetHours(cm && cm.timezone), eng.parseUtcOffsetHours(vm && vm.timezone));
+      const tzNote = diff === null ? "TZ N/A" : diff === 0 ? "Same TZ" : `ΔTZ ±${diff}h`;
       const rec = {
-        train_date: $("#trDate").value || todayIso(),
-        departure_time: $("#trTime").value.trim() || "20:00",
-        train_name: $("#trName").value.trim() || "RYsE Train",
-        conductor_name: $("#trConductor").value.trim(),
-        vip_name: $("#trVip").value.trim(),
+        id: `tr_${dt}_t${tNum}`,
+        train_date: dt,
+        departure_time: dep,
+        train_name: $("#trName").value.trim() || `${eng.fmtMmDdYy(dt)} T${tNum} ${condName || "TBD"}`,
+        conductor_id: cm ? cm.id : "",
+        conductor_name: cm ? cm.current_name : condName,
+        vip_id: vm ? vm.id : "",
+        vip_name: vm ? vm.current_name : vipName,
         roster_type: "scheduled",
+        notes: `Manual | ${prot.short} | ${tzNote}`,
       };
       const res = await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "TrainRosters", record: rec });
       let msg = res.ok ? "Train saved!" : res.error;
@@ -2045,10 +2048,10 @@
         const names = [rec.conductor_name, rec.vip_name].filter(Boolean);
         const subs = liveSubsForTarget("commanders", "", names);
         const pr = await sendPushToSubs(subs, {
-          title: `🚂 [RYsE] Train Assignment (${rec.train_date})`,
-          body: `Conductor: ${rec.conductor_name || "TBD"} · VIP: ${rec.vip_name || "TBD"} at ${rec.departure_time}`,
+          title: `🚂 [RYsE] Train ${tNum} (${rec.train_date} · ${rec.departure_time} Server)`,
+          body: `Conductor: ${rec.conductor_name || "TBD"} · VIP: ${rec.vip_name || "TBD"} · ${prot.full} · MUST make Gold!`,
           url: "./#trains",
-          tag: "ryse-train-" + rec.train_date,
+          tag: rec.id,
         });
         msg += ` Push sent to ${pr.sent}/${pr.total} devices.`;
       }
@@ -2057,28 +2060,48 @@
     }
     $("#saveTrainBtn").onclick = () => saveSingleTrain(false);
     $("#notifyTrainBtn").onclick = () => saveSingleTrain(true);
-    $("#autoGenTrainsBtn").onclick = autoGenerateNextWeekTrains;
+    $("#autoGenTrainsBtn").onclick = () => autoGenerateNextWeekTrains(true);
+    $("#rerollTrainsBtn").onclick = () => autoGenerateNextWeekTrains(false);
     $("#trainPreviewSaveBtn").onclick = () => savePendingTrains(false);
     $("#trainPreviewSavePushBtn").onclick = () => savePendingTrains(true);
     $("#trainPreviewDiscardBtn").onclick = () => {
-      state.pendingTrains = [];
+      state.pendingSchedule = null;
       $("#trainPreviewPanel").classList.add("hidden");
+      $("#rerollTrainsBtn").classList.add("hidden");
       setStatus("#trainStatus", "Preview discarded.");
     };
-    $("#copyTrainTextBtn").onclick = () => {
-      const source = state.pendingTrains.length
-        ? state.pendingTrains.map((x) => x.record)
-        : state.trains.slice(0, 7).slice().reverse();
-      const txt = source.map((t) => {
+    $("#copyTrainTextBtn").onclick = async () => {
+      const eng = await getTrainEngine();
+      let source = [];
+      let header = "🚂 [RYsE] Weekly Train Schedule (MUST Make Gold · T1 12:00 / T2 18:00 Server)";
+      if (state.pendingSchedule && state.pendingSchedule.trains.length) {
+        header = `🚂 [RYsE] ${state.pendingSchedule.templateLabel} (${state.pendingSchedule.weekStart} → ${state.pendingSchedule.weekEnd}) · MUST Make Gold`;
+        source = state.pendingSchedule.trains.map((x) => x.record);
+      } else if (state.trains.length) {
+        const sorted = state.trains.slice().sort((a, b) => dateOnly(b.train_date).localeCompare(dateOnly(a.train_date)));
+        const sun = eng.sundayOfIso(dateOnly(sorted[0].train_date));
+        const sat = eng.addDaysIso(sun, 6);
+        header = `🚂 [RYsE] Weekly Train Schedule (${sun} → ${sat}) · MUST Make Gold`;
+        source = sorted
+          .filter((t) => { const dt = dateOnly(t.train_date); return dt >= sun && dt <= sat; })
+          .sort((a, b) => dateOnly(a.train_date).localeCompare(dateOnly(b.train_date)) || String(a.departure_time || "").localeCompare(String(b.departure_time || "")));
+      }
+      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const lines = [header];
+      for (const t of source) {
+        const dt = dateOnly(t.train_date);
+        const dayLbl = dt ? dayNames[new Date(dt + "T00:00:00Z").getUTCDay()] : "";
         const cm = lookupMemberForTrain(t.conductor_id, t.conductor_name);
         const vm = lookupMemberForTrain(t.vip_id, t.vip_name);
-        const cTz = cm && cm.timezone ? ` [${cm.timezone}]` : "";
-        const vTz = vm && vm.timezone ? ` [${vm.timezone}]` : "";
-        return `🚂 ${dateOnly(t.train_date)} (${t.departure_time || "20:00"}) — Conductor: ${t.conductor_name || "TBD"}${cTz} | VIP: ${t.vip_name || "TBD"}${vTz}` +
-          (t.notes ? `\n   ${t.notes}` : "");
-      }).join("\n");
-      navigator.clipboard?.writeText(txt);
-      setStatus("#trainStatus", `Copied ${source.length} trains (with timezones & awards) to clipboard!`, "ok");
+        const dep = t.departure_time || "12:00";
+        const cLoc = eng.formatLocalDepartureTime(dep, eng.parseUtcOffsetHours(cm && cm.timezone));
+        const vLoc = eng.formatLocalDepartureTime(dep, eng.parseUtcOffsetHours(vm && vm.timezone));
+        const cInfo = cm && cm.timezone ? ` [${cm.timezone}${cLoc ? " · " + cLoc : ""}]` : "";
+        const vInfo = vm && vm.timezone ? ` [${vm.timezone}${vLoc ? " · " + vLoc : ""}]` : "";
+        lines.push(`• ${dayLbl} ${dt} (${dep} Server) — C: ${t.conductor_name || "TBD"}${cInfo} | VIP: ${t.vip_name || "TBD"}${vInfo}${t.notes ? ` · ${t.notes}` : ""}`);
+      }
+      navigator.clipboard?.writeText(lines.join("\n"));
+      setStatus("#trainStatus", `Copied ${source.length} trains (with TZs, local times & rules) to clipboard!`, "ok");
     };
     $("#adminHiveSelect").onchange = () => {
       const m = state.hiveMaps.find((x) => x.id === $("#adminHiveSelect").value);

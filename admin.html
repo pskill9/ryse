@@ -520,23 +520,46 @@
     <div class="atab-view hidden" id="aview-trains">
       <section class="section" style="margin-top:0;">
         <div class="section-head">
-          <h2 class="section-title">Train Schedule Builder</h2>
+          <div>
+            <h2 class="section-title" style="margin-bottom:4px;">Train Schedule Builder (2 Trains/Day · 14/Week)</h2>
+            <p class="hint" style="margin:0;">Train 1: <strong>12:00 Server</strong> (14:00 UTC) · Train 2: <strong>18:00 Server</strong> (20:00 UTC) · <strong>MUST make train Gold</strong> · Active R3+ only · Max 2×/week</p>
+          </div>
           <div class="head-controls">
-            <select id="trainStarEventSelect" aria-label="Alliance Star event week"></select>
-            <input type="date" id="trainWeekStart" title="Schedule start date (7 days)">
-            <button type="button" class="btn-primary btn-sm" id="autoGenTrainsBtn">⚡ Generate from Alliance Star + Nearest TZ</button>
+            <div class="seg-tabs" id="trainTemplateTabs">
+              <button type="button" class="seg-btn active" data-tpl="competition">🏆 Competition Week</button>
+              <button type="button" class="seg-btn" data-tpl="rest">🛋️ Rest Week</button>
+            </div>
+            <select id="trainStarEventSelect" aria-label="Alliance Star & source week"></select>
+            <input type="date" id="trainWeekStart" title="Schedule start Sunday (Sun–Sat, 14 trains)">
+            <button type="button" class="btn-primary btn-sm" id="autoGenTrainsBtn">⚡ Generate 14 Trains</button>
+            <button type="button" class="btn-ghost btn-sm hidden" id="rerollTrainsBtn">🎲 Re-roll Randomizers</button>
             <button type="button" class="btn-ghost btn-sm" id="copyTrainTextBtn">📋 Copy Shareable Text</button>
           </div>
         </div>
 
+        <!-- Rest Week Officer Selectors (Warlord / Recruiter / Muse / Butler) -->
+        <div class="panel hidden" id="restOfficersPanel" style="margin-bottom:14px;">
+          <div class="panel-head" style="margin-bottom:8px;">
+            <h3 class="panel-label" style="margin:0;">Rest Week R4 Officers (Sun–Tue Conductors · Auto-Saved)</h3>
+            <span class="hint" style="margin:0;">Remaining active R4s auto-fill R4 #5–#10 (TZ-optimized)</span>
+          </div>
+          <div class="admin-row">
+            <label class="field"><span>⚔️ Warlord (Sun T2)</span><select id="offWarlord"></select></label>
+            <label class="field"><span>📣 Recruiter (Mon T1)</span><select id="offRecruiter"></select></label>
+            <label class="field"><span>🎵 Muse (Mon T2)</span><select id="offMuse"></select></label>
+            <label class="field"><span>🎩 Butler (Tue T1)</span><select id="offButler"></select></label>
+          </div>
+        </div>
+
+        <!-- 14-Train Interactive Preview with Per-Cell Manual Overrides -->
         <div class="panel hidden" id="trainPreviewPanel" style="margin-bottom:14px;border-color:var(--border-gold);">
           <div class="panel-head">
             <div>
-              <h3 id="trainPreviewTitle" style="margin:0;">Proposed 7-Day Train Schedule (Nearest Timezone Paired)</h3>
+              <h3 id="trainPreviewTitle" style="margin:0;">Proposed 14-Train Schedule</h3>
               <p class="hint" id="trainPreviewSub" style="margin:4px 0 0;"></p>
             </div>
             <div class="picker-row">
-              <button type="button" class="btn-primary btn-sm" id="trainPreviewSaveBtn">✅ Confirm &amp; Save 7 Trains</button>
+              <button type="button" class="btn-primary btn-sm" id="trainPreviewSaveBtn">✅ Confirm &amp; Save All 14 Trains</button>
               <button type="button" class="btn-alert btn-sm" id="trainPreviewSavePushBtn">🔔 Save &amp; Push Assigned</button>
               <button type="button" class="btn-ghost btn-sm" id="trainPreviewDiscardBtn">Discard</button>
             </div>
@@ -545,10 +568,10 @@
             <table class="data-table" id="trainPreviewTable">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Conductor (Award &amp; TZ)</th>
-                  <th>VIP (Award / Rank &amp; TZ)</th>
-                  <th>TZ Match</th>
+                  <th>Day &amp; Train</th>
+                  <th>Conductor (Criteria · TZ · Local)</th>
+                  <th>VIP (Criteria · TZ · Local)</th>
+                  <th>TZ &amp; Protection</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -557,11 +580,16 @@
         </div>
 
         <div class="panel" style="margin-bottom:14px;">
-          <h3 class="panel-label">Schedule a Single Train</h3>
+          <h3 class="panel-label">Schedule / Edit a Single Train</h3>
           <div class="admin-row">
             <label class="field"><span>Date</span><input type="date" id="trDate"></label>
-            <label class="field"><span>Time</span><input type="text" id="trTime" value="20:00"></label>
-            <label class="field"><span>Train Name</span><input type="text" id="trName" placeholder="e.g. RYsE Express"></label>
+            <label class="field"><span>Server Time</span>
+              <select id="trTime">
+                <option value="12:00">12:00 Server (Train 1 · 14:00 UTC)</option>
+                <option value="18:00">18:00 Server (Train 2 · 20:00 UTC)</option>
+              </select>
+            </label>
+            <label class="field"><span>Train Name</span><input type="text" id="trName" placeholder="e.g. 122026 T1 BEEF"></label>
             <label class="field"><span>Conductor</span><input type="text" id="trConductor" list="adminMemberList"></label>
             <label class="field"><span>VIP</span><input type="text" id="trVip" list="adminMemberList"></label>
           </div>
@@ -571,6 +599,11 @@
             <button type="button" class="btn-alert btn-sm" id="notifyTrainBtn">Save &amp; Push Conductor + VIP</button>
           </div>
           <p class="status-msg" id="trainStatus"></p>
+        </div>
+
+        <div class="panel-head" style="margin-bottom:10px;">
+          <h3 class="panel-label" id="adminTrainWeekHeading" style="margin:0;">Latest Week's Scheduled Trains</h3>
+          <button type="button" class="btn-ghost btn-sm" id="toggleOldTrainsBtn">Show Archived Trains</button>
         </div>
         <div class="train-grid" id="adminTrainGrid"></div>
       </section>
