@@ -21,7 +21,7 @@
     excused: [],
     latestSummary: {},
     powerHistory: { dates: [], members: [], thpDates: [], thpMembers: [] },
-    modules: {}, // lazy-loaded cache: vs, donations, kills, exercise, desert_storm, zombie_siege, trains, reports
+    modules: {}, // lazy-loaded cache: vs, donations, kills, exercise, desert_storm, zombie_siege, trains, alliance_star
 
     // UI controls
     allianceRange: 30,
@@ -1542,47 +1542,6 @@
     }).join("");
   }
 
-  // ---------------- REPORTS ----------------
-
-  async function renderReportsTab() {
-    const repMod = await ensureModule("reports");
-
-    const aReps = (repMod.alliance || []).slice().sort((a, b) => String(b.week_start).localeCompare(String(a.week_start)));
-    $("#weeklyAllianceReports").innerHTML = aReps.map((r) => {
-      let sum = {};
-      try { sum = JSON.parse(r.summary || "{}"); } catch {}
-      return `<div class="callout-card" style="margin-bottom:10px;">
-        <div class="callout-top">
-          <strong style="color:var(--gold-bright);">${esc(dateOnly(r.week_start))} → ${esc(dateOnly(r.week_end))}</strong>
-          <span class="pill-tag pill-info">${esc(r.status || "generated")}</span>
-        </div>
-        <div class="hint" style="margin:4px 0 8px;">
-          Members: ${esc(sum.total_members || "—")} · VS Total: ${sum.total_vs_score ? fmtCompact(sum.total_vs_score) : "—"}
-        </div>
-        ${r.html_content ? `<button type="button" class="btn-ghost btn-sm" data-open-report="${esc(r.id)}">Open Full Report ↗</button>` : ""}
-      </div>`;
-    }).join("") || `<p class="muted">No weekly alliance reports yet.</p>`;
-
-    $$("[data-open-report]").forEach((btn) => {
-      btn.onclick = () => {
-        const rep = aReps.find((x) => x.id === btn.dataset.openReport);
-        if (!rep || !rep.html_content) return;
-        const w = window.open("", "_blank");
-        if (w) { w.document.write(rep.html_content); w.document.close(); }
-      };
-    });
-
-    const vReps = (repMod.vs || []).slice().sort((a, b) => String(b.week_start).localeCompare(String(a.week_start)));
-    $("#weeklyVsReports").innerHTML = vReps.map((r) => `
-      <div class="callout-card announcement" style="margin-bottom:10px;">
-        <div class="callout-top">
-          <strong>VS Week ${esc(dateOnly(r.week_start))}</strong>
-          <span class="mono">${fmtCompact(Number(r.weekly_total) || 0)}</span>
-        </div>
-        <div class="hint">${esc(r.total_members || "—")} members tracked</div>
-      </div>`).join("") || `<p class="muted">No weekly VS reports yet.</p>`;
-  }
-
   // ---------------- USERNAME-TIED WEB PUSH ----------------
 
   function b64urlToBytes(s) {
@@ -1834,8 +1793,7 @@
   // ---------------- NAVIGATION & WIRING ----------------
 
   function switchTab(tabName, updateHash = true) {
-    if (tabName === "hive") tabName = "reports";
-    const valid = ["overview", "members", "vs", "donations", "events", "trains", "reports"];
+    const valid = ["overview", "members", "vs", "donations", "events", "trains"];
     if (!valid.includes(tabName)) tabName = "overview";
     state.tab = tabName;
     if (updateHash && location.hash.replace(/^#/, "").split("/")[0] !== tabName) {
@@ -1853,7 +1811,6 @@
     if (tabName === "donations") renderDonationsAndKills().catch((e) => showError(e.message));
     if (tabName === "events") renderEventsTab().catch((e) => showError(e.message));
     if (tabName === "trains") renderTrainsTab().catch((e) => showError(e.message));
-    if (tabName === "reports") renderReportsTab().catch((e) => showError(e.message));
   }
 
   function applyHashRoute() {
