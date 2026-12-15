@@ -497,19 +497,29 @@ function getBootstrap(ss, params) {
   var latestDonWeek = donWeeks.length ? donWeeks[0] : '';
   var latestDonTotals = {};
   if (latestDonWeek) {
+    // Dedupe MAX per (member, recorded_date), then SUM across all days in latestDonWeek
+    var donDayMax = {};
     for (var d2 = 0; d2 < donations.length; d2++) {
       var dr = donations[d2];
       var drw = extractDateOnly(dr.week_of || mondayOfWeek(dr.recorded_date));
       if (drw !== latestDonWeek) continue;
       var dkey = String(dr.member_id || dr.member_name);
+      var recDt = extractDateOnly(dr.recorded_date) || latestDonWeek;
+      var dk = dkey + '|' + recDt;
       var amt = Number(dr.amount) || 0;
-      if (!latestDonTotals[dkey]) {
-        latestDonTotals[dkey] = { member_id: dr.member_id, member_name: dr.member_name, amount: 0, recorded_date: '' };
+      if (!donDayMax[dk] || amt > donDayMax[dk].amount) {
+        donDayMax[dk] = { dkey: dkey, member_id: dr.member_id, member_name: dr.member_name, amount: amt, recorded_date: recDt };
       }
-      // Donations are cumulative within a week; keep highest recorded amount for that week
-      if (amt >= latestDonTotals[dkey].amount) {
-        latestDonTotals[dkey].amount = amt;
-        latestDonTotals[dkey].recorded_date = extractDateOnly(dr.recorded_date);
+    }
+    var dKeys = Object.keys(donDayMax);
+    for (var d3 = 0; d3 < dKeys.length; d3++) {
+      var item = donDayMax[dKeys[d3]];
+      if (!latestDonTotals[item.dkey]) {
+        latestDonTotals[item.dkey] = { member_id: item.member_id, member_name: item.member_name, amount: 0, recorded_date: '' };
+      }
+      latestDonTotals[item.dkey].amount += item.amount;
+      if (!latestDonTotals[item.dkey].recorded_date || item.recorded_date > latestDonTotals[item.dkey].recorded_date) {
+        latestDonTotals[item.dkey].recorded_date = item.recorded_date;
       }
     }
   }

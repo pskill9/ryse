@@ -2058,6 +2058,7 @@
         const vInfo = vm && vm.timezone ? ` [${vm.timezone}${vLoc ? " · " + vLoc : ""}]` : "";
         lines.push(`• ${dayLbl} ${dt} (${dep} Server) — C: ${t.conductor_name || "TBD"}${cInfo} | VIP: ${t.vip_name || "TBD"}${vInfo}${t.notes ? ` · ${t.notes}` : ""}`);
       }
+      lines.push("Agree on a time you can both be online. By 12:00 server time, message an R4/R5 with your chosen SERVER TIME. MUST make the train Gold!");
       navigator.clipboard?.writeText(lines.join("\n"));
       setStatus("#trainStatus", `Copied ${source.length} trains (with TZs, local times & rules) to clipboard!`, "ok");
     };

@@ -243,30 +243,45 @@ export function buildMemberIndex(members = [], excused = [], weekStartIso = "", 
 /**
  * Exact minimum-total-ΔTZ bipartite assignment of left[] to right[] (N <= 8).
  * Enforces no self-pairing (left[i].id !== right[j].id).
+ * Optional extraCostFn(i, j) adds small tie-breaker penalties (e.g., cross-block swap preference).
  */
-export function optimalBipartiteMatch(left, right) {
+export function optimalBipartiteMatch(left, right, extraCostFn = null) {
   const n = Math.min(left.length, right.length);
   if (n === 0) return [];
   const L = left.slice(0, n);
   const R = right.slice(0, n);
+  const matrix = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => {
+      const a = L[i], b = R[j];
+      const selfPen = a && b && a.id && b.id && a.id === b.id ? 1000 : 0;
+      const extra = extraCostFn ? extraCostFn(i, j) : 0;
+      return tzCost(a ? a.offset : null, b ? b.offset : null) + selfPen + extra;
+    })
+  );
+  const order = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => j).sort((a, b) => matrix[i][a] - matrix[i][b])
+  );
+  // Lower bound suffix: minimum possible cost for each remaining row i..n-1
+  const rowMin = matrix.map((row) => Math.min(...row));
+  const suffixMin = new Array(n + 1).fill(0);
+  for (let i = n - 1; i >= 0; i--) suffixMin[i] = suffixMin[i + 1] + rowMin[i];
+
   let bestCost = Infinity;
   let bestPerm = null;
   const used = new Array(n).fill(false);
   const cur = new Array(n);
 
   function dfs(i, cost) {
-    if (cost >= bestCost) return;
+    if (cost + suffixMin[i] >= bestCost) return;
     if (i === n) {
       bestCost = cost;
       bestPerm = cur.slice();
       return;
     }
-    for (let j = 0; j < n; j++) {
+    for (const j of order[i]) {
       if (used[j]) continue;
-      const a = L[i], b = R[j];
-      const selfPen = a && b && a.id && b.id && a.id === b.id ? 1000 : 0;
-      const c2 = cost + tzCost(a ? a.offset : null, b ? b.offset : null) + selfPen;
-      if (c2 >= bestCost) continue;
+      const c2 = cost + matrix[i][j];
+      if (c2 + suffixMin[i + 1] >= bestCost) continue;
       used[j] = true;
       cur[i] = j;
       dfs(i + 1, c2);
@@ -274,8 +289,8 @@ export function optimalBipartiteMatch(left, right) {
     }
   }
   dfs(0, 0);
-  if (!bestPerm) return L.map((a, i) => ({ left: a, right: R[i] }));
-  return bestPerm.map((j, i) => ({ left: L[i], right: R[j] }));
+  if (!bestPerm) return L.map((a, i) => ({ left: a, right: R[i], rightIdx: i }));
+  return bestPerm.map((j, i) => ({ left: L[i], right: R[j], rightIdx: j }));
 }
 
 /**
@@ -318,19 +333,28 @@ export function buildLeaderboards({
     .sort((a, b) => b.score - a.score)
     .map((x, idx) => ({ mem: x.mem, score: x.score, rank: idx + 1 }));
 
-  // 2. Tech Donations weekly leaderboard
-  const donMax = new Map();
+  // 2. Tech Donations weekly leaderboard (dedupe MAX per member+date, then SUM across all days in week_of)
+  const donDayMax = new Map();
   const donTargetWk = donationWeek || "";
   for (const d of donationScores || []) {
     const wk = dateOnly(d.week_of) || mondayOfIso(d.recorded_date || d.date);
     if (donTargetWk && wk !== donTargetWk) continue;
     const mem = memberIndex.resolve(d.member_id, d.member_name);
     if (!mem) continue;
+    const recDt = dateOnly(d.recorded_date || d.date) || wk || "single";
     const val = Number(d.amount || d.score) || 0;
-    const cur = donMax.get(mem.id);
-    if (!cur || val > cur.score) donMax.set(mem.id, { mem, score: val });
+    const dk = mem.id + "|" + recDt;
+    if (!donDayMax.has(dk) || val > donDayMax.get(dk).val) {
+      donDayMax.set(dk, { mem, val });
+    }
   }
-  const donationsRanked = [...donMax.values()]
+  const donTotals = new Map();
+  for (const { mem, val } of donDayMax.values()) {
+    const cur = donTotals.get(mem.id) || { mem, score: 0 };
+    cur.score += val;
+    donTotals.set(mem.id, cur);
+  }
+  const donationsRanked = [...donTotals.values()]
     .sort((a, b) => b.score - a.score)
     .map((x, idx) => ({ mem: x.mem, score: x.score, rank: idx + 1 }));
 
@@ -545,53 +569,61 @@ export function generateWeeklyTrainSchedule({
     const monV1 = pickStarOrFallback("good_helper", "Good Helper", monC1.mem?.id, donCur);
     const monV2 = pickStarOrFallback("shining_star", "Shining Star", monC2.mem?.id, vsCur);
 
-    // Tuesday & Wednesday Conductors: DS A #3, DS B #3, Tech Donations #1, Tech Donations #2
+    // Tuesday–Friday fixed Conductors (exact template T1/T2 order!):
+    //   Tue T1: DS A #3 | Tue T2: DS B #3
+    //   Wed T1: Tech Donations #1 | Wed T2: Tech Donations #2
+    //   Thu T1: VS #1 | Thu T2: VS #2
+    //   Fri T1: VS #3 | Fri T2: VS #4
+    //   (plus reserve VS #5 for Sat T1)
     const tueC1 = dsACur.next();
     const tueC2 = dsBCur.next();
     const wedC1 = donCur.next();
     const wedC2 = donCur.next();
-    // Fix labels for Tech Donations #1/#2
     const wedC1Lbl = wedC1.label.replace(/^Donations/, "Tech Donations");
     const wedC2Lbl = wedC2.label.replace(/^Donations/, "Tech Donations");
-    // Tue–Wed VIP pool: Donations #3..#6 (TZ-paired against the 4 Tue–Wed Conductors!)
-    const tueWedVips = donCur.peekMany(4);
-    const tueWedConductors = [
+
+    const vsTop5 = vsCur.peekMany(5); // VS #1..#5
+    const satVs5 = vsTop5[4] || { mem: null, label: "VS #5 (unfilled)" };
+
+    // Ranked VIP pool across Tue–Fri: 4 Donations VIPs (#3..#6) + 4 VS VIPs (#6..#9)
+    const tueWedVips = donCur.peekMany(4); // home block: Tue–Wed (rows 0..3)
+    const thuFriVips = vsCur.peekMany(4);  // home block: Thu–Fri (rows 4..7)
+
+    const tueFriConductors = [
       { mem: tueC1.mem, label: tueC1.label },
       { mem: tueC2.mem, label: tueC2.label },
       { mem: wedC1.mem, label: wedC1Lbl },
       { mem: wedC2.mem, label: wedC2Lbl },
+      vsTop5[0] || { mem: null, label: "VS #1 (unfilled)" },
+      vsTop5[1] || { mem: null, label: "VS #2 (unfilled)" },
+      vsTop5[2] || { mem: null, label: "VS #3 (unfilled)" },
+      vsTop5[3] || { mem: null, label: "VS #4 (unfilled)" },
     ];
-    const tueWedMatches = optimalBipartiteMatch(
-      tueWedConductors.map((x) => x.mem),
-      tueWedVips.map((x) => x.mem)
+    const tueFriVips = [
+      ...tueWedVips.map((v) => ({ ...v, homeBlock: 0 })),
+      ...thuFriVips.map((v) => ({ ...v, homeBlock: 1 })),
+    ];
+    while (tueFriVips.length < 8) {
+      tueFriVips.push({ mem: null, label: "VIP (unfilled)", homeBlock: tueFriVips.length < 4 ? 0 : 1 });
+    }
+
+    // Exact 8x8 global min-ΔTZ matching across Tue–Fri!
+    // Small +0.4h tie-breaker keeps VIPs in their natural block (Tue–Wed vs Thu–Fri)
+    // unless a cross-day swap genuinely improves timezone alignment!
+    const tueFriMatches = optimalBipartiteMatch(
+      tueFriConductors.map((x) => x.mem),
+      tueFriVips.map((x) => x.mem),
+      (i, j) => {
+        const condBlock = i < 4 ? 0 : 1;
+        const vipBlock = tueFriVips[j] ? tueFriVips[j].homeBlock : condBlock;
+        return condBlock === vipBlock ? 0 : 0.4;
+      }
     );
-    const tueWedPairs = tueWedConductors.map((cObj, i) => {
-      const matchedVipMem = tueWedMatches[i]?.right || null;
-      const vObj = tueWedVips.find((v) => v.mem && matchedVipMem && v.mem.id === matchedVipMem.id) ||
-        tueWedVips[i] || { mem: null, label: "Donations (unfilled)" };
+    const tueFriPairs = tueFriConductors.map((cObj, i) => {
+      const m = tueFriMatches[i];
+      const vObj = (m && tueFriVips[m.rightIdx]) || { mem: null, label: "VIP (unfilled)" };
       return { conductor: cObj.mem, cCriteria: cObj.label, vip: vObj.mem, vCriteria: vObj.label };
     });
-    // Wednesday T1/T2 are both Tech Donations — order EU/Asia on T1, Americas on T2
-    const [wedT1, wedT2] = orderSameDayByServerWindow(tueWedPairs[2], tueWedPairs[3]);
-
-    // Thursday & Friday: Conductors VS #1..#4, VIPs VS #6..#9 (reserve VS #5 for Saturday!)
-    const vsTop5 = vsCur.peekMany(5); // VS #1..#5
-    const vsVip4 = vsCur.peekMany(4); // VS #6..#9
-    const thuFriConds = vsTop5.slice(0, 4);
-    const satVs5 = vsTop5[4] || { mem: null, label: "VS #5 (unfilled)" };
-
-    const thuFriMatches = optimalBipartiteMatch(
-      thuFriConds.map((x) => x.mem),
-      vsVip4.map((x) => x.mem)
-    );
-    const thuFriPairs = thuFriConds.map((cObj, i) => {
-      const matchedVipMem = thuFriMatches[i]?.right || null;
-      const vObj = vsVip4.find((v) => v.mem && matchedVipMem && v.mem.id === matchedVipMem.id) ||
-        vsVip4[i] || { mem: null, label: "VS VIP (unfilled)" };
-      return { conductor: cObj.mem, cCriteria: cObj.label, vip: vObj.mem, vCriteria: vObj.label };
-    });
-    const [thuT1, thuT2] = orderSameDayByServerWindow(thuFriPairs[0], thuFriPairs[1]);
-    const [friT1, friT2] = orderSameDayByServerWindow(thuFriPairs[2], thuFriPairs[3]);
 
     // Saturday T2 Conductor: Alliance Leader (R5)
     let satR5 = null;
@@ -617,14 +649,14 @@ export function generateWeeklyTrainSchedule({
       { dayOffset: 0, trainNum: 2, conductor: sunC2.mem, cCriteria: sunC2.label, vip: sunV2, vCriteria: "DS B Randomizer", isRandomV: true },
       { dayOffset: 1, trainNum: 1, conductor: monC1.mem, cCriteria: monC1.label, vip: monV1.mem, vCriteria: monV1.label },
       { dayOffset: 1, trainNum: 2, conductor: monC2.mem, cCriteria: monC2.label, vip: monV2.mem, vCriteria: monV2.label },
-      { dayOffset: 2, trainNum: 1, ...tueWedPairs[0] },
-      { dayOffset: 2, trainNum: 2, ...tueWedPairs[1] },
-      { dayOffset: 3, trainNum: 1, ...wedT1 },
-      { dayOffset: 3, trainNum: 2, ...wedT2 },
-      { dayOffset: 4, trainNum: 1, ...thuT1 },
-      { dayOffset: 4, trainNum: 2, ...thuT2 },
-      { dayOffset: 5, trainNum: 1, ...friT1 },
-      { dayOffset: 5, trainNum: 2, ...friT2 },
+      { dayOffset: 2, trainNum: 1, ...tueFriPairs[0] },
+      { dayOffset: 2, trainNum: 2, ...tueFriPairs[1] },
+      { dayOffset: 3, trainNum: 1, ...tueFriPairs[2] },
+      { dayOffset: 3, trainNum: 2, ...tueFriPairs[3] },
+      { dayOffset: 4, trainNum: 1, ...tueFriPairs[4] },
+      { dayOffset: 4, trainNum: 2, ...tueFriPairs[5] },
+      { dayOffset: 5, trainNum: 1, ...tueFriPairs[6] },
+      { dayOffset: 5, trainNum: 2, ...tueFriPairs[7] },
       { dayOffset: 6, trainNum: 1, conductor: satVs5.mem, cCriteria: satVs5.label, vip: satV1, vCriteria: "R3 Randomizer", isRandomV: true },
       { dayOffset: 6, trainNum: 2, conductor: satR5, cCriteria: "Alliance Leader (R5)", vip: satV2, vCriteria: "R4 Randomizer", isRandomV: true }
     );
@@ -759,11 +791,10 @@ export function generateWeeklyTrainSchedule({
     const wedT1 = findDsSlot(dsA4, 1, 6);
     const wedT2 = findDsSlot(dsB4, 2, 7);
 
-    // Thu T1 (R4 #8) & Thu T2 (R4 #9): order EU/Asia on T1, Americas on T2
+    // Keep exact template T1/T2 order on Thursday (R4 #8 on T1, R4 #9 on T2)
     const donAssignArr = bestDonAssign || [];
-    const thuRaw1 = donAssignArr[0] || { conductor: null, cCriteria: "R4 #8", vip: null, vCriteria: "Donations" };
-    const thuRaw2 = donAssignArr[1] || { conductor: null, cCriteria: "R4 #9", vip: null, vCriteria: "Donations" };
-    const [thuT1, thuT2] = orderSameDayByServerWindow(thuRaw1, thuRaw2);
+    const thuT1 = donAssignArr[0] || { conductor: null, cCriteria: "R4 #8", vip: null, vCriteria: "Donations" };
+    const thuT2 = donAssignArr[1] || { conductor: null, cCriteria: "R4 #9", vip: null, vCriteria: "Donations" };
     const friT1 = donAssignArr[2] || { conductor: null, cCriteria: "R4 #10", vip: null, vCriteria: "Donations" };
     const friT2 = donAssignArr[3] || { conductor: friMvp.mem, cCriteria: friMvp.label, vip: null, vCriteria: "Donations" };
 
@@ -772,10 +803,8 @@ export function generateWeeklyTrainSchedule({
     const satDon2 = (bestSatDons || [])[1] || { mem: null, label: "Donations #6" };
     const satC1 = markUsed(pickTzRandomizer(activeR3s, satDon1.mem, usage, maxPerWeek, rng));
     const satC2 = markUsed(pickTzRandomizer(activeR3s, satDon2.mem, usage, maxPerWeek, rng));
-    const [satT1, satT2] = orderSameDayByServerWindow(
-      { conductor: satC1, cCriteria: "R3 Randomizer", vip: satDon1.mem, vCriteria: satDon1.label, isRandomC: true },
-      { conductor: satC2, cCriteria: "R3 Randomizer", vip: satDon2.mem, vCriteria: satDon2.label, isRandomC: true }
-    );
+    const satT1 = { conductor: satC1, cCriteria: "R3 Randomizer", vip: satDon1.mem, vCriteria: satDon1.label, isRandomC: true };
+    const satT2 = { conductor: satC2, cCriteria: "R3 Randomizer", vip: satDon2.mem, vCriteria: satDon2.label, isRandomC: true };
 
     slots.push(
       { dayOffset: 0, trainNum: 1, conductor: r5Lead, cCriteria: "Alliance Leader (R5)", vip: dsA1.mem, vCriteria: dsA1.label },

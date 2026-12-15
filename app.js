@@ -1081,16 +1081,27 @@
 
   function renderDonationsTable(mod, wk) {
     const target = Number(state.alliance.donation_weekly_minimum) || CFG.targets.donationWeeklyMin || 30000;
-    const byMem = new Map();
+    // Dedupe MAX per (member, recorded_date) and SUM across all days in week_of
+    const dayMax = new Map();
     for (const s of (mod.scores || [])) {
       const sw = dateOnly(s.week_of || mondayOf(s.recorded_date));
       if (sw !== wk) continue;
       const key = String(s.member_id || normalizeKey(s.member_name));
+      const recDt = dateOnly(s.recorded_date) || wk;
+      const dk = key + "|" + recDt;
       const amt = Number(s.amount) || 0;
-      const cur = byMem.get(key);
-      if (!cur || amt >= cur.amount) {
-        byMem.set(key, { id: s.member_id || key, name: s.member_name, amount: amt, date: dateOnly(s.recorded_date) });
+      const cur = dayMax.get(dk);
+      if (!cur || amt > cur.amount) {
+        dayMax.set(dk, { key, id: s.member_id || key, name: s.member_name, amount: amt, date: recDt });
       }
+    }
+    const byMem = new Map();
+    for (const entry of dayMax.values()) {
+      const cur = byMem.get(entry.key) || { id: entry.id, name: entry.name, amount: 0, date: "", days: 0 };
+      cur.amount += entry.amount;
+      cur.days++;
+      if (!cur.date || entry.date > cur.date) cur.date = entry.date;
+      byMem.set(entry.key, cur);
     }
     const rows = [...byMem.values()].sort((a, b) => b.amount - a.amount);
     const total = rows.reduce((s, r) => s + r.amount, 0);
@@ -1114,7 +1125,7 @@
         <td class="num muted">${i + 1}</td>
         <td><span class="cmd-cell">${avatarHtml(r.name)}<strong>${esc(r.name)}</strong></span></td>
         <td class="num">${fmtNum(r.amount)}</td>
-        <td class="mono muted">${esc(r.date)}</td>
+        <td class="mono muted">${esc(r.date)}${r.days > 1 ? ` (${r.days}d)` : ""}</td>
         <td>${badge}</td>
       </tr>`;
     }).join("") || `<tr><td colspan="5" class="muted">No donation records.</td></tr>`;
