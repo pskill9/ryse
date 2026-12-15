@@ -25,6 +25,7 @@
     selectedCommanders: [],
     lastPendingPush: null,
     ocrRows: [],
+    ocrFiles: [],
     dirtyMembers: new Map(), // memberId -> partial update obj
     trains: [],
     hiveMaps: [],
@@ -826,7 +827,118 @@
     $("#vacPastTable tbody").onclick = handleVacClick;
   }
 
-  // ---------------- TAB 3: PHONE OCR SMART PASTE ----------------
+  // ---------------- TAB 3: SCREENSHOT AI OCR & SMART PASTE ----------------
+
+  function resizeImageToBase64(file, maxDim = 1400, quality = 0.78) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let w = img.naturalWidth, h = img.naturalHeight;
+        if (Math.max(w, h) > maxDim) {
+          const scale = maxDim / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        resolve({ mimeType: "image/jpeg", data: dataUrl.split(",")[1] });
+      };
+      img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+      img.src = url;
+    });
+  }
+
+  function renderOcrFileChips() {
+    const list = $("#ocrFileList");
+    const extBtn = $("#ocrExtractImagesBtn");
+    const clrBtn = $("#ocrClearFilesBtn");
+    if (!state.ocrFiles.length) {
+      list.innerHTML = "";
+      extBtn.classList.add("hidden");
+      clrBtn.classList.add("hidden");
+      return;
+    }
+    const batches = Math.ceil(state.ocrFiles.length / 4);
+    list.innerHTML = state.ocrFiles.map((f, i) => `
+      <span class="chip">🖼️ ${esc(f.name)} <button type="button" data-rm-file="${i}">×</button></span>
+    `).join("");
+    extBtn.textContent = `✨ Extract from ${state.ocrFiles.length} Screenshot${state.ocrFiles.length > 1 ? "s" : ""} (${batches} batch${batches > 1 ? "es" : ""})`;
+    extBtn.classList.remove("hidden");
+    clrBtn.classList.remove("hidden");
+  }
+
+  async function extractOcrFromScreenshots() {
+    if (!state.ocrFiles.length) return;
+    const cat = $("#ocrCategory").value;
+    const extBtn = $("#ocrExtractImagesBtn");
+    extBtn.disabled = true;
+
+    const BATCH = 4;
+    const total = state.ocrFiles.length;
+    const totalBatches = Math.ceil(total / BATCH);
+    const extracted = [];
+    let lastModel = "";
+
+    try {
+      for (let b = 0; b < total; b += BATCH) {
+        const batchNum = Math.floor(b / BATCH) + 1;
+        const slice = state.ocrFiles.slice(b, b + BATCH);
+        setStatus("#ocrStatus", `Resizing & extracting batch ${batchNum} / ${totalBatches} (screenshots ${b + 1}–${b + slice.length} of ${total})…`);
+        const imgs = await Promise.all(slice.map((f) => resizeImageToBase64(f)));
+        const res = await apiPost({
+          action: "ocr_extract",
+          secret: state.secret,
+          category: cat,
+          images: imgs,
+        }, 2);
+        if (!res || !res.ok) throw new Error((res && res.error) || `Batch ${batchNum} failed`);
+        lastModel = res.model || lastModel;
+        for (const e of (res.entries || [])) extracted.push(e);
+      }
+
+      // Deduplicate players across overlapping screenshots (keep highest value or latest)
+      const dedup = new Map();
+      for (const p of extracted) {
+        const name = String(p.name || "").trim();
+        if (!name) continue;
+        const m = fuzzyMatchMember(name);
+        const key = m ? ("id:" + m.id) : ("raw:" + normalizeKey(name));
+        const val = String(p.value || "").trim();
+        const prev = dedup.get(key);
+        if (!prev || parseCompact(val) >= parseCompact(prev.value)) {
+          dedup.set(key, {
+            raw: `${name} ${p.rank || ""} ${val}`.trim(),
+            extractedName: name,
+            memberId: m ? m.id : "",
+            memberName: m ? m.current_name : name,
+            matched: !!m,
+            rank: (p.rank || (m ? m.rank : "R3")).toUpperCase(),
+            value: val,
+            include: true,
+          });
+        }
+      }
+
+      state.ocrRows = [...dedup.values()];
+      if (!state.ocrRows.length) {
+        setStatus("#ocrStatus", "No player rows detected in the uploaded screenshots.", "err");
+        $("#ocrPreviewPanel").classList.add("hidden");
+        return;
+      }
+      const matchedCount = state.ocrRows.filter((r) => r.matched).length;
+      setStatus("#ocrStatus", `Extracted ${state.ocrRows.length} unique players (${matchedCount} fuzzy-matched) via ${lastModel || "Gemini"}. Review & Save below!`, "ok");
+      renderOcrPreview(cat);
+    } catch (err) {
+      setStatus("#ocrStatus", "OCR error: " + (err.message || err), "err");
+    } finally {
+      extBtn.disabled = false;
+    }
+  }
 
   function parseOcrText() {
     const raw = $("#ocrInput").value.trim();
@@ -1421,7 +1533,35 @@
     };
     $("#reloadVacBtn").onclick = async () => { await loadAdminBaseData(); renderVacationsAdminTab(); };
 
-    // Phone OCR Smart Paste
+    // Screenshot AI OCR & Smart Paste
+    const dz = $("#ocrDropzone");
+    const fi = $("#ocrFileInput");
+    dz.onclick = (e) => {
+      if (e.target.closest("[data-rm-file]")) return;
+      fi.click();
+    };
+    dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = "var(--gold-bright)"; };
+    dz.ondragleave = () => { dz.style.borderColor = "var(--border-gold)"; };
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.style.borderColor = "var(--border-gold)";
+      const files = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (files.length) { state.ocrFiles.push(...files); renderOcrFileChips(); }
+    };
+    fi.onchange = () => {
+      const files = [...(fi.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (files.length) { state.ocrFiles.push(...files); renderOcrFileChips(); }
+      fi.value = "";
+    };
+    $("#ocrFileList").onclick = (e) => {
+      const b = e.target.closest("[data-rm-file]");
+      if (!b) return;
+      e.stopPropagation();
+      state.ocrFiles.splice(Number(b.dataset.rmFile), 1);
+      renderOcrFileChips();
+    };
+    $("#ocrExtractImagesBtn").onclick = extractOcrFromScreenshots;
+    $("#ocrClearFilesBtn").onclick = () => { state.ocrFiles = []; renderOcrFileChips(); };
     $("#ocrParseBtn").onclick = parseOcrText;
     $("#ocrClearBtn").onclick = () => { $("#ocrInput").value = ""; $("#ocrPreviewPanel").classList.add("hidden"); setStatus("#ocrStatus", ""); };
     $("#ocrSaveBtn").onclick = saveOcrRows;

@@ -128,6 +128,11 @@ function makeHarness(propsInit = {}) {
       }),
     },
     UrlFetchApp: {
+      fetch: (url, opts) => {
+        const req = { url, ...(opts || {}) };
+        fetchCalls.push(req);
+        return fetchResponder(req);
+      },
       fetchAll: (reqs) => reqs.map((req) => {
         fetchCalls.push(req);
         return fetchResponder(req);
@@ -512,6 +517,37 @@ test("Member Portal Auth: join code claim, PIN login, scoped profile/vacation ed
   assert.strictEqual(rot.ok, true);
   assert.strictEqual(h.POST({ action: "member_claim", username: "Brattus", joinCode: "RYSE2254", pin: "1111" }).ok, false);
   assert.strictEqual(h.POST({ action: "member_claim", username: "Brattus", joinCode: "DOMINION2254", pin: "1111" }).ok, true);
+});
+
+test("Server-side Gemini Vision OCR extract with automatic 429 model fallback", () => {
+  const h = makeHarness({ ADMIN_SECRET: "adm1" });
+  // Set Gemini key via admin endpoint
+  const setK = h.POST({ action: "admin_set_gemini_key", secret: "adm1", apiKey: "AIzaSyDemoTestKey1234567890" });
+  assert.strictEqual(setK.ok, true);
+
+  // Simulate 429 on first model (flash-lite), 200 JSON on second model (flash)
+  let calls = 0;
+  h.setFetchResponder((req) => {
+    calls++;
+    if (calls === 1) return { getResponseCode: () => 429, getContentText: () => "quota" };
+    return {
+      getResponseCode: () => 200,
+      getContentText: () => JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ entries: [{ name: "BEEF", rank: "R4", value: "165.0M" }] }) }] } }],
+      }),
+    };
+  });
+
+  const r = h.POST({
+    action: "ocr_extract",
+    secret: "adm1",
+    category: "members",
+    images: [{ mimeType: "image/jpeg", data: "AAAA" }],
+  });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.model, "gemini-3.1-flash-lite");
+  assert.strictEqual(r.entries.length, 1);
+  assert.strictEqual(r.entries[0].name, "BEEF");
 });
 
 console.log(`\n${passed} passed\n`);

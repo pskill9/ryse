@@ -132,6 +132,7 @@ function doPost(e) {
     if (action === 'admin_member_invite') return jsonResponse(adminMemberInvite(ss, params));
     if (action === 'admin_member_reset') return jsonResponse(adminMemberReset(ss, params));
     if (action === 'admin_set_join_code') return jsonResponse(adminSetJoinCode(ss, params));
+    if (action === 'admin_set_gemini_key') return jsonResponse(adminSetGeminiKey(ss, params));
 
     // Admin authentication check
     if (action === 'auth_check' || action === 'callout_check') return jsonResponse(checkAdminAuth(ss, params));
@@ -158,6 +159,7 @@ function doPost(e) {
     if (action === 'import_sheet') return jsonResponse(importSheet(ss, params));
 
     // High-level Phone OCR / Ashed-compatible sync APIs
+    if (action === 'ocr_extract') return jsonResponse(ocrExtract(ss, params));
     if (action === 'sync_members') return jsonResponse(syncMembers(ss, params));
     if (action === 'update_member') return jsonResponse(updateMember(ss, params));
     if (action === 'sync_kills') return jsonResponse(syncKills(ss, params));
@@ -1551,6 +1553,155 @@ function importSheet(ss, params) {
   }
 
   return { ok: true, sheet: sheetName, mode: mode, written: written, totalRows: Math.max(0, sh.getLastRow() - 1) };
+}
+
+// ============================================================
+// SERVER-SIDE GEMINI VISION OCR (KEY IN SCRIPT PROPERTIES)
+// ============================================================
+
+var OCR_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3-flash-preview'
+];
+
+/**
+ * Admin: set or rotate GEMINI_API_KEY in Script Properties without opening Apps Script.
+ */
+function adminSetGeminiKey(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var key = String(params.apiKey || '').trim();
+  if (!key || key.length < 20) return { ok: false, error: 'valid Gemini API key is required' };
+  PropertiesService.getScriptProperties().setProperty('GEMINI_API_KEY', key);
+  logAdmin(ss, 'admin_set_gemini_key', 'ok', 'key updated (' + key.slice(0, 6) + '...)');
+  return { ok: true, configured: true };
+}
+
+/**
+ * Admin: extract structured rows from 1..6 base64 JPEG screenshots using Gemini Vision.
+ * Automatically tries Flash-Lite (high 500 RPD quota) and falls back across OCR_MODELS on 429/404.
+ *
+ * POST { action:'ocr_extract', secret:'...', category:'members'|'kills'|'thp'|'vs'|'donations'|'exercise'|'zombie_siege',
+ *        images: [{ mimeType:'image/jpeg', data:'<base64>' }], model?: '...' }
+ */
+function ocrExtract(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+
+  var apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return { ok: false, error: 'GEMINI_API_KEY is not set in Script Properties' };
+  }
+
+  var images = params.images || [];
+  if (!images.length) return { ok: false, error: 'images array is required' };
+  if (images.length > 6) return { ok: false, error: 'send at most 6 screenshots per batch to avoid timeout' };
+
+  var category = String(params.category || 'members').toLowerCase();
+  var promptMap = {
+    members: 'Extract every Last War: Survival alliance member visible in these screenshots. Return JSON {"entries":[{"name":"exact player name including non-Latin/emoji characters","rank":"R1|R2|R3|R4|R5 or empty","value":"exact power string like 151.7M or 1.2B"}]}. Ignore headers/UI chrome. Deduplicate identical players across overlapping screenshots.',
+    kills: 'Extract every player and their cumulative kill count from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"R1-R5 if shown else empty","value":"numeric kill count as string, digits only"}]}. Deduplicate overlapping screenshots.',
+    thp: 'Extract every [RYsE] player and their Total Hero Power (THP) from these Last War screenshots. If alliance tags are shown, ONLY include [RYsE] players. Return JSON {"entries":[{"name":"exact player name without [RYsE] tag","rank":"","value":"exact THP string like 82.4M or numeric value"}]}. Deduplicate overlapping screenshots.',
+    vs: 'Extract every player and their VS Duel score from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"exact score string or digits"}]}. Deduplicate overlapping screenshots.',
+    donations: 'Extract every player and their Alliance Tech Donation points from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"numeric donation amount as string"}]}. Deduplicate overlapping screenshots.',
+    exercise: 'Extract every player and their Marshall\'s Guard / Alliance Exercise damage score from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"rank number if shown","value":"exact damage score string or digits"}]}. Deduplicate overlapping screenshots.',
+    zombie_siege: 'Extract every player and their Zombie Siege waves survived (number 0-20) from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"waves survived number as string"}]}. Deduplicate overlapping screenshots.'
+  };
+  var promptText = promptMap[category] || promptMap.members;
+
+  var parts = [{ text: promptText }];
+  for (var i = 0; i < images.length; i++) {
+    var img = images[i] || {};
+    var b64 = String(img.data || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!b64) continue;
+    parts.push({
+      inlineData: {
+        mimeType: String(img.mimeType || 'image/jpeg'),
+        data: b64
+      }
+    });
+  }
+
+  var schema = {
+    type: 'OBJECT',
+    properties: {
+      entries: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            name: { type: 'STRING' },
+            rank: { type: 'STRING' },
+            value: { type: 'STRING' }
+          },
+          required: ['name', 'value']
+        }
+      }
+    },
+    required: ['entries']
+  };
+
+  var bodyObj = {
+    contents: [{ role: 'user', parts: parts }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: schema
+    }
+  };
+
+  var models = params.model ? [String(params.model)].concat(OCR_MODELS) : OCR_MODELS.slice();
+  var tried = [];
+  var lastErr = '';
+
+  for (var m = 0; m < models.length; m++) {
+    var model = models[m];
+    if (tried.indexOf(model) !== -1) continue;
+    tried.push(model);
+
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    var resp;
+    try {
+      resp = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
+        payload: JSON.stringify(bodyObj),
+        muteHttpExceptions: true
+      });
+    } catch (err) {
+      lastErr = String(err);
+      continue;
+    }
+
+    var code = resp.getResponseCode();
+    var txt = resp.getContentText();
+    if (code === 429 || code === 404 || code === 503) {
+      lastErr = model + ' HTTP ' + code + ': ' + txt.slice(0, 180);
+      continue; // auto-fallback to next model!
+    }
+    if (code < 200 || code >= 300) {
+      logAdmin(ss, 'ocr_extract', 'error', model + ' HTTP ' + code);
+      return { ok: false, error: 'Gemini HTTP ' + code + ': ' + txt.slice(0, 240) };
+    }
+
+    try {
+      var parsed = JSON.parse(txt);
+      var outText = parsed.candidates && parsed.candidates[0] &&
+        parsed.candidates[0].content && parsed.candidates[0].content.parts &&
+        parsed.candidates[0].content.parts[0] && parsed.candidates[0].content.parts[0].text;
+      var data = JSON.parse(outText || '{"entries":[]}');
+      var entries = Array.isArray(data.entries) ? data.entries : [];
+      logAdmin(ss, 'ocr_extract', 'ok', category + ' ' + images.length + 'img -> ' + entries.length + ' rows (' + model + ')');
+      return { ok: true, model: model, category: category, imageCount: images.length, entries: entries };
+    } catch (parseErr) {
+      lastErr = 'Parse error (' + model + '): ' + String(parseErr);
+    }
+  }
+
+  logAdmin(ss, 'ocr_extract', 'error', lastErr.slice(0, 180));
+  return { ok: false, error: 'All OCR models failed: ' + lastErr };
 }
 
 // ============================================================
