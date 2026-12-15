@@ -33,7 +33,7 @@
     dossierId: null,
     compareIds: [],
     compareMode: "power", // power | indexed
-    activeEventSub: "exercise",
+    activeEventSub: "alliance_star",
   };
 
   const PUSH = {
@@ -1158,12 +1158,103 @@
 
   // ---------------- EVENTS (EXERCISE, DESERT STORM, ZOMBIE SIEGE) ----------------
 
+  const STAR_ICONS = {
+    mvp: "👑", alliance_champion: "🏆", star_of_desert_storm: "🌪️",
+    soldier_crusher: "⚔️", guardian_defender: "🛡️", divine_healer: "💚",
+    grind_king: "⚡", alliance_exercise_mvp: "🔥", doom_elite_slayer: "💀",
+    best_manager: "📋", alliance_sponsor: "💰", good_helper: "🤝",
+    excavator_radar: "⛏️", shining_star: "🌟",
+  };
+
   async function renderEventsTab() {
     const sub = state.activeEventSub;
     $$("#eventsSubTabs .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.ev === sub));
-    ["exercise", "desert_storm", "zombie_siege"].forEach((k) => {
+    ["alliance_star", "exercise", "desert_storm", "zombie_siege"].forEach((k) => {
       $("#ev-" + k).classList.toggle("hidden", k !== sub);
     });
+
+    if (sub === "alliance_star") {
+      const mod = await ensureModule("alliance_star");
+      const allAwards = mod.awards || [];
+      const dates = mod.dates || [];
+      const sel = $("#starWeekSelect");
+
+      if (!dates.length) {
+        sel.innerHTML = `<option value="">No Alliance Star weeks synced yet</option>`;
+        $("#starStats").innerHTML = "";
+        $("#starAwardGrid").innerHTML = `<div class="panel" style="grid-column:1/-1;"><p class="muted" style="margin:0;">No Alliance Star awards uploaded yet. Scan the 5-page Alliance Star book in the Android app or upload screenshots in Admin Console → Screenshot AI OCR.</p></div>`;
+        $("#starTrophyTable tbody").innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;">No trophies recorded yet.</td></tr>`;
+        return;
+      }
+
+      if (!sel.options.length || sel.options[0].value === "") {
+        sel.innerHTML = dates.map((dt) => {
+          const sample = allAwards.find((a) => a.event_date === dt) || {};
+          const evLbl = sample.event_number ? `Event #${sample.event_number} · ` : "";
+          const wkLbl = sample.week_of ? ` (Week of ${sample.week_of})` : "";
+          return `<option value="${esc(dt)}">${esc(evLbl + dt + wkLbl)}</option>`;
+        }).join("");
+      }
+
+      const chosenDate = sel.value || dates[0];
+      const wkAwards = allAwards
+        .filter((a) => a.event_date === chosenDate)
+        .sort((a, b) => (Number(a.page) || 99) - (Number(b.page) || 99));
+
+      const mvp = wkAwards.find((a) => a.award_key === "mvp");
+      const evNum = wkAwards[0] && wkAwards[0].event_number;
+
+      $("#starStats").innerHTML = `
+        <div class="stat-card gold"><div class="stat-label">Weekly MVP</div><div class="stat-val">${esc(mvp ? mvp.member_name : "—")}</div><div class="stat-sub">${evNum ? "Event #" + esc(evNum) + " · " : ""}${esc(chosenDate)}</div></div>
+        <div class="stat-card"><div class="stat-label">Awards Recorded</div><div class="stat-val">${wkAwards.length} / 14</div><div class="stat-sub">Pages 1–5</div></div>
+        <div class="stat-card"><div class="stat-label">Weeks Archived</div><div class="stat-val">${dates.length}</div><div class="stat-sub">${allAwards.length} total trophies</div></div>
+      `;
+
+      $("#starAwardGrid").innerHTML = wkAwards.map((a) => {
+        const ico = STAR_ICONS[a.award_key] || "⭐";
+        const isTop = a.award_key === "mvp" || a.award_key === "alliance_champion" || a.award_key === "shining_star";
+        return `<div class="hof-card" style="cursor:pointer;${isTop ? "" : "border-color:var(--border);background:var(--glass);"}" data-open-member="${esc(a.member_id || "")}" data-open-name="${esc(a.member_name)}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span style="font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:${isTop ? "var(--gold-bright)" : "var(--cyan)"};">${ico} ${esc(a.award_title || a.award_key)}</span>
+            <span class="pill-tag pill-info">P${esc(a.page || "?")}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;margin:10px 0 6px;">
+            ${avatarHtml(a.member_name)}
+            <div style="font-family:var(--font-display);font-size:17px;font-weight:700;color:#fff;">${esc(a.member_name)}</div>
+          </div>
+          <div class="muted" style="font-size:12.5px;">${esc(a.stat_text || (a.stat_value !== "" ? "Score: " + a.stat_value : ""))}</div>
+        </div>`;
+      }).join("");
+
+      // All-Time Trophy Count Leaderboard across all archived weeks
+      const byCmd = new Map();
+      for (const a of allAwards) {
+        const key = a.member_id ? ("id:" + a.member_id) : ("n:" + normalizeKey(a.member_name));
+        let rec = byCmd.get(key);
+        if (!rec) {
+          const mem = (a.member_id && state.memberById.get(String(a.member_id))) || state.memberByName.get(normalizeKey(a.member_name));
+          rec = { id: mem ? mem.id : a.member_id, name: mem ? mem.current_name : a.member_name, count: 0, titles: {} };
+          byCmd.set(key, rec);
+        }
+        rec.count++;
+        const t = a.award_title || a.award_key;
+        rec.titles[t] = (rec.titles[t] || 0) + 1;
+      }
+      const leaders = [...byCmd.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      $("#starTrophyTable tbody").innerHTML = leaders.map((l, idx) => {
+        const pills = Object.entries(l.titles)
+          .sort((a, b) => b[1] - a[1])
+          .map(([t, c]) => `<span class="pill-tag pill-info" style="margin:2px;">${esc(t)}${c > 1 ? " ×" + c : ""}</span>`)
+          .join(" ");
+        return `<tr class="clickable" data-open-member="${esc(l.id || "")}" data-open-name="${esc(l.name)}">
+          <td class="num muted">${idx + 1}</td>
+          <td><span class="cmd-cell">${avatarHtml(l.name)}<strong>${esc(l.name)}</strong></span></td>
+          <td class="num"><strong style="color:var(--gold-bright);">🏆 ${l.count}</strong></td>
+          <td>${pills}</td>
+        </tr>`;
+      }).join("");
+      return;
+    }
 
     if (sub === "exercise") {
       const mod = await ensureModule("exercise");
@@ -1749,6 +1840,7 @@
       state.activeEventSub = b.dataset.ev;
       renderEventsTab();
     });
+    $("#starWeekSelect").addEventListener("change", renderEventsTab);
     $("#exEventSelect").addEventListener("change", renderEventsTab);
     $("#dsEventSelect").addEventListener("change", renderEventsTab);
     $("#zsEventSelect").addEventListener("change", renderEventsTab);

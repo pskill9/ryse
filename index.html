@@ -351,13 +351,36 @@
     <div class="section-head">
       <h2 class="section-title">Alliance Events</h2>
       <div class="seg-tabs" id="eventsSubTabs">
-        <button class="seg-btn active" data-ev="exercise">Marshall's Guard</button>
+        <button class="seg-btn active" data-ev="alliance_star">⭐ Alliance Star</button>
+        <button class="seg-btn" data-ev="exercise">Marshall's Guard</button>
         <button class="seg-btn" data-ev="desert_storm">Desert Storm</button>
         <button class="seg-btn" data-ev="zombie_siege">Zombie Siege</button>
       </div>
     </div>
 
-    <div id="ev-exercise">
+    <div id="ev-alliance_star">
+      <div class="head-controls" style="margin-bottom:14px;">
+        <select id="starWeekSelect" aria-label="Alliance Star week"></select>
+      </div>
+      <div class="stat-row" id="starStats"></div>
+      <div class="hof-grid" id="starAwardGrid" style="margin-bottom:20px;"></div>
+      <div class="panel table-wrap">
+        <h3 class="panel-label">🏆 All-Time Alliance Star Trophy Leaderboard</h3>
+        <table class="data-table" id="starTrophyTable">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>Commander</th>
+              <th class="num">Total Trophies</th>
+              <th>Awards Won</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="ev-exercise" class="hidden">
       <div class="head-controls" style="margin-bottom:12px;">
         <select id="exEventSelect" aria-label="Exercise date"></select>
       </div>

@@ -170,6 +170,7 @@ function doPost(e) {
     if (action === 'sync_zombie_siege') return jsonResponse(syncZombieSiege(ss, params));
     if (action === 'sync_desert_storm') return jsonResponse(syncDesertStorm(ss, params));
     if (action === 'sync_trains') return jsonResponse(syncTrains(ss, params));
+    if (action === 'sync_alliance_star') return jsonResponse(syncAllianceStar(ss, params));
 
     return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });
   } catch (err) {
@@ -343,8 +344,17 @@ function logAdmin(ss, event, result, detail) {
 function extractDateOnly(raw) {
   if (!raw) return '';
   var s = String(raw).trim();
-  var m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
-  return m ? (m[1] + '-' + m[2] + '-' + m[3]) : s.slice(0, 10);
+  var m = s.match(/(\d{4})[-_.\/](\d{1,2})[-_.\/](\d{1,2})/);
+  if (m) {
+    return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  }
+  return s.slice(0, 10);
+}
+
+function stripDiacritics(str) {
+  var s = String(str || '');
+  try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+  return s;
 }
 
 function mondayOfWeek(dateStr) {
@@ -701,6 +711,55 @@ function getModule(ss, params) {
     };
   }
 
+  if (name === 'alliance_star') {
+    var allAwards = readSheetObjects(ss, ALLIANCE_STAR_SHEET).map(function (a) {
+      return {
+        id: String(a.id || ''),
+        event_number: a.event_number !== '' && a.event_number !== undefined ? Number(a.event_number) : '',
+        event_date: extractDateOnly(a.event_date),
+        week_of: extractDateOnly(a.week_of) || (a.event_date ? mondayOfWeek(a.event_date) : ''),
+        page: a.page !== '' && a.page !== undefined ? Number(a.page) : '',
+        award_key: String(a.award_key || ''),
+        award_title: String(a.award_title || ''),
+        member_id: String(a.member_id || ''),
+        member_name: String(a.member_name || ''),
+        stat_value: a.stat_value !== '' && a.stat_value !== undefined && !isNaN(Number(a.stat_value)) ? Number(a.stat_value) : a.stat_value,
+        stat_text: String(a.stat_text || ''),
+        recorded_date: extractDateOnly(a.recorded_date)
+      };
+    });
+
+    var dateSet = {}, weekSet = {};
+    for (var asI = 0; asI < allAwards.length; asI++) {
+      if (allAwards[asI].event_date) dateSet[allAwards[asI].event_date] = true;
+      if (allAwards[asI].week_of) weekSet[allAwards[asI].week_of] = true;
+    }
+    var starDates = Object.keys(dateSet).sort().reverse();
+    var starWeeks = Object.keys(weekSet).sort().reverse();
+
+    var filteredAwards = allAwards;
+    if (params.week && params.week !== 'all') {
+      var wantWk = extractDateOnly(params.week);
+      filteredAwards = filteredAwards.filter(function (a) { return a.week_of === wantWk; });
+    }
+    if (params.date && params.date !== 'all') {
+      var wantDt = extractDateOnly(params.date);
+      filteredAwards = filteredAwards.filter(function (a) { return a.event_date === wantDt; });
+    }
+    filteredAwards.sort(function (a, b) {
+      if (b.event_date !== a.event_date) return b.event_date < a.event_date ? -1 : 1;
+      return (Number(a.page) || 99) - (Number(b.page) || 99);
+    });
+
+    return {
+      ok: true,
+      module: 'alliance_star',
+      dates: starDates,
+      weeks: starWeeks,
+      awards: filteredAwards
+    };
+  }
+
   return { ok: false, error: 'Unknown module: ' + name };
 }
 
@@ -836,22 +895,42 @@ function pushFindRowById(sh, info, id) {
   return 0;
 }
 
-/** Resolve a username against Members tab (active preferred, supports previous_names). */
+/** Resolve a username against Members tab (active preferred, supports previous_names & diacritics). */
 function resolveMemberRecord(ss, username, explicitMemberId) {
   var members = readSheetObjects(ss, 'Members');
   var targetKey = normalizeNameKey(username);
-  var byId = null, activeMatch = null, anyMatch = null;
+  var targetAscii = normalizeNameKey(stripDiacritics(username));
+  var byId = null, activeMatch = null, anyMatch = null, diacriticMatch = null;
 
   for (var i = 0; i < members.length; i++) {
     var m = members[i];
     if (explicitMemberId && String(m.id || '') === String(explicitMemberId)) byId = m;
     var isActive = String(m.status || '').toLowerCase() === 'active';
-    if (targetKey && normalizeNameKey(m.current_name) === targetKey) {
+    var mk = normalizeNameKey(m.current_name);
+    if (targetKey && mk === targetKey) {
       if (isActive) activeMatch = m;
       else if (!anyMatch) anyMatch = m;
+      continue;
+    }
+    if (targetAscii && normalizeNameKey(stripDiacritics(m.current_name)) === targetAscii) {
+      if (isActive || !diacriticMatch) diacriticMatch = m;
+      continue;
+    }
+    if (targetKey && m.previous_names) {
+      try {
+        var prevs = JSON.parse(String(m.previous_names));
+        if (Array.isArray(prevs)) {
+          for (var p = 0; p < prevs.length; p++) {
+            if (normalizeNameKey(prevs[p]) === targetKey || (targetAscii && normalizeNameKey(stripDiacritics(prevs[p])) === targetAscii)) {
+              if (isActive || !diacriticMatch) diacriticMatch = m;
+              break;
+            }
+          }
+        }
+      } catch (e) {}
     }
   }
-  return activeMatch || byId || anyMatch || null;
+  return activeMatch || byId || diacriticMatch || anyMatch || null;
 }
 
 /** Public: register or update a push subscription tied to a commander username. */
@@ -1606,7 +1685,8 @@ function ocrExtract(ss, params) {
     vs: 'Extract every player and their VS Duel score from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"exact score string or digits"}]}. Deduplicate overlapping screenshots.',
     donations: 'Extract every player and their Alliance Tech Donation points from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"numeric donation amount as string"}]}. Deduplicate overlapping screenshots.',
     exercise: 'Extract every player and their Marshall\'s Guard / Alliance Exercise damage score from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"rank number if shown","value":"exact damage score string or digits"}]}. Deduplicate overlapping screenshots.',
-    zombie_siege: 'Extract every player and their Zombie Siege waves survived (number 0-20) from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"waves survived number as string"}]}. Deduplicate overlapping screenshots.'
+    zombie_siege: 'Extract every player and their Zombie Siege waves survived (number 0-20) from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"waves survived number as string"}]}. Deduplicate overlapping screenshots.',
+    alliance_star: 'Extract the Last War: Survival "Alliance Star" weekly awards book from these 1–5 screenshots. Preserve exact player names including CJK, diacritics, and symbols (e.g. "Javaの先輩", "BEĖF", "ANUBIS 아누비스"). Extract event_number (integer, e.g. 32 from "Event 32"), event_date (YYYY-MM-DD, zero-padded), and all visible awards using ONLY these exact award_key values and pages:\nPage 1: mvp ("MVP"), alliance_champion ("Alliance Champion"), star_of_desert_storm ("Star of Desert Storm")\nPage 2: soldier_crusher ("Soldier Crusher"), guardian_defender ("Guardian Defender"), divine_healer ("Divine Healer")\nPage 3: grind_king ("Grind King"), alliance_exercise_mvp ("Alliance Exercise MVP"), doom_elite_slayer ("Doom Elite Slayer")\nPage 4: best_manager ("Best Manager"), alliance_sponsor ("Alliance Sponsor"), good_helper ("Good Helper")\nPage 5: excavator_radar ("Excavator Radar"), shining_star ("Shining Star")\nFor each award include numeric stat_value (parsed number if shown, else 0) and exact stat_text caption.'
   };
   var promptText = promptMap[category] || promptMap.members;
 
@@ -1623,7 +1703,30 @@ function ocrExtract(ss, params) {
     });
   }
 
-  var schema = {
+  var isAllianceStar = category === 'alliance_star';
+  var schema = isAllianceStar ? {
+    type: 'OBJECT',
+    properties: {
+      event_number: { type: 'INTEGER' },
+      event_date: { type: 'STRING' },
+      awards: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            page: { type: 'INTEGER' },
+            award_key: { type: 'STRING' },
+            award_title: { type: 'STRING' },
+            member_name: { type: 'STRING' },
+            stat_value: { type: 'NUMBER' },
+            stat_text: { type: 'STRING' }
+          },
+          required: ['award_key', 'member_name']
+        }
+      }
+    },
+    required: ['awards']
+  } : {
     type: 'OBJECT',
     properties: {
       entries: {
@@ -1691,7 +1794,32 @@ function ocrExtract(ss, params) {
       var outText = parsed.candidates && parsed.candidates[0] &&
         parsed.candidates[0].content && parsed.candidates[0].content.parts &&
         parsed.candidates[0].content.parts[0] && parsed.candidates[0].content.parts[0].text;
-      var data = JSON.parse(outText || '{"entries":[]}');
+      var data = JSON.parse(outText || (isAllianceStar ? '{"awards":[]}' : '{"entries":[]}'));
+      if (isAllianceStar) {
+        var rawAwards = Array.isArray(data.awards) ? data.awards : [];
+        var normDate = data.event_date ? extractDateOnly(data.event_date) : '';
+        var awards = rawAwards.map(function (a) {
+          var meta = ALLIANCE_STAR_CATALOG[String(a.award_key || '').toLowerCase()] || {};
+          return {
+            page: a.page || meta.page || '',
+            award_key: String(a.award_key || '').toLowerCase(),
+            award_title: String(a.award_title || meta.title || a.award_key || ''),
+            member_name: String(a.member_name || '').trim(),
+            stat_value: a.stat_value !== undefined && a.stat_value !== null ? a.stat_value : '',
+            stat_text: String(a.stat_text || '')
+          };
+        }).filter(function (a) { return !!a.award_key && !!a.member_name; });
+        logAdmin(ss, 'ocr_extract', 'ok', 'alliance_star ' + images.length + 'img -> ' + awards.length + ' awards (' + model + ')');
+        return {
+          ok: true,
+          model: model,
+          category: 'alliance_star',
+          imageCount: images.length,
+          event_number: data.event_number || '',
+          event_date: normDate,
+          awards: awards
+        };
+      }
       var entries = Array.isArray(data.entries) ? data.entries : [];
       logAdmin(ss, 'ocr_extract', 'ok', category + ' ' + images.length + 'img -> ' + entries.length + ' rows (' + model + ')');
       return { ok: true, model: model, category: category, imageCount: images.length, entries: entries };
@@ -2136,6 +2264,88 @@ function syncTrains(ss, params) {
   var rosters = params.rosters || [];
   if (!rosters.length) return { ok: false, error: 'rosters array is required' };
   return entityBulkUpsert(ss, { secret: params.secret, sheet: 'TrainRosters', records: rosters });
+}
+
+var ALLIANCE_STAR_SHEET = 'AllianceStarAwards';
+var ALLIANCE_STAR_HEADERS = [
+  'id', 'event_number', 'event_date', 'week_of', 'page', 'award_key',
+  'award_title', 'member_id', 'member_name', 'stat_value', 'stat_text', 'recorded_date'
+];
+var ALLIANCE_STAR_CATALOG = {
+  'mvp': { page: 1, title: 'MVP' },
+  'alliance_champion': { page: 1, title: 'Alliance Champion' },
+  'star_of_desert_storm': { page: 1, title: 'Star of Desert Storm' },
+  'soldier_crusher': { page: 2, title: 'Soldier Crusher' },
+  'guardian_defender': { page: 2, title: 'Guardian Defender' },
+  'divine_healer': { page: 2, title: 'Divine Healer' },
+  'grind_king': { page: 3, title: 'Grind King' },
+  'alliance_exercise_mvp': { page: 3, title: 'Alliance Exercise MVP' },
+  'doom_elite_slayer': { page: 3, title: 'Doom Elite Slayer' },
+  'best_manager': { page: 4, title: 'Best Manager' },
+  'alliance_sponsor': { page: 4, title: 'Alliance Sponsor' },
+  'good_helper': { page: 4, title: 'Good Helper' },
+  'excavator_radar': { page: 5, title: 'Excavator Radar' },
+  'shining_star': { page: 5, title: 'Shining Star' }
+};
+
+/**
+ * Admin: idempotently upsert Alliance Star Weekly Awards (14 awards across pages 1-5)
+ * keyed by event_date + "|" + award_key with deterministic id = "star_" + event_date + "_" + award_key.
+ */
+function syncAllianceStar(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var rawEventDate = params.event_date || params.date || '';
+  var eventDate = extractDateOnly(rawEventDate);
+  if (!eventDate) return { ok: false, error: 'event_date is required (YYYY-MM-DD)' };
+
+  var weekOf = params.week_of ? extractDateOnly(params.week_of) : mondayOfWeek(eventDate);
+  var eventNum = params.event_number !== undefined && params.event_number !== null && params.event_number !== ''
+    ? Number(params.event_number) : '';
+  var recordedDate = extractDateOnly(params.recorded_date) || todayIso(ss);
+  var incoming = params.awards || [];
+  if (!incoming.length) return { ok: false, error: 'awards array is required' };
+
+  var rows = [];
+  for (var i = 0; i < incoming.length; i++) {
+    var a = incoming[i] || {};
+    var key = String(a.award_key || '').trim().toLowerCase();
+    var mName = String(a.member_name || '').trim();
+    if (!key || !mName) continue;
+
+    var cat = ALLIANCE_STAR_CATALOG[key] || {};
+    var matched = resolveMemberRecord(ss, mName, a.member_id || '');
+    var resolvedId = matched ? String(matched.id) : String(a.member_id || '');
+    var rowDate = a.event_date ? extractDateOnly(a.event_date) : eventDate;
+    var rowWeek = a.week_of ? extractDateOnly(a.week_of) : (rowDate === eventDate ? weekOf : mondayOfWeek(rowDate));
+
+    rows.push({
+      id: 'star_' + rowDate + '_' + key,
+      event_number: a.event_number !== undefined && a.event_number !== '' ? Number(a.event_number) : eventNum,
+      event_date: rowDate,
+      week_of: rowWeek,
+      page: a.page !== undefined && a.page !== '' ? Number(a.page) : (cat.page || ''),
+      award_key: key,
+      award_title: String(a.award_title || cat.title || key),
+      member_id: resolvedId,
+      member_name: mName,
+      stat_value: a.stat_value !== undefined && a.stat_value !== null ? a.stat_value : '',
+      stat_text: String(a.stat_text || ''),
+      recorded_date: recordedDate
+    });
+  }
+
+  var res = upsertCompositeRows(ss, ALLIANCE_STAR_SHEET, ALLIANCE_STAR_HEADERS, rows,
+    function (r) { return extractDateOnly(r.event_date) + '|' + String(r.award_key || '').trim().toLowerCase(); }
+  );
+  logAdmin(ss, 'sync_alliance_star', 'ok', eventDate + ' +' + res.inserted + ' ~' + res.updated);
+  return {
+    ok: true,
+    event_date: eventDate,
+    week_of: weekOf,
+    inserted: res.inserted,
+    updated: res.updated,
+    total: res.inserted + res.updated
+  };
 }
 
 /** Upsert rows using a composite key function (e.g. member_id|recorded_date). */

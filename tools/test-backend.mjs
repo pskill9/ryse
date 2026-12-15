@@ -550,4 +550,111 @@ test("Server-side Gemini Vision OCR extract with automatic 429 model fallback", 
   assert.strictEqual(r.entries[0].name, "BEEF");
 });
 
+test("Alliance Star Weekly Awards: sync_alliance_star, date normalization, diacritic matching, module read & OCR", () => {
+  const h = makeHarness({ ADMIN_SECRET: "adm1", GEMINI_API_KEY: "AQ.demoKey123456789012345" });
+  h.POST({
+    action: "import_sheet",
+    secret: "adm1",
+    sheet: "Members",
+    headers: ["id", "current_name", "rank", "status", "power_level"],
+    rows: [
+      ["m_beef", "BEEF", "R4", "active", "164.3M"],
+      ["m_java", "Javaの先輩", "R3", "active", "120.0M"],
+    ],
+  });
+
+  // Sync with loose Sunday date "2026-12-6" (no week_of -> should compute 2026-11-30) & diacritic "BEĖF"
+  const s1 = h.POST({
+    action: "sync_alliance_star",
+    secret: "adm1",
+    event_number: 31,
+    event_date: "2026-12-6",
+    awards: [
+      { page: 1, award_key: "mvp", award_title: "MVP", member_name: "BEĖF", stat_value: 12, stat_text: "Earned 12 Performance Point(s) this week" },
+      { page: 4, award_key: "good_helper", member_name: "Javaの先輩", stat_value: 450, stat_text: "Helped allies 450 times" },
+    ],
+  });
+  assert.strictEqual(s1.ok, true);
+  assert.strictEqual(s1.event_date, "2026-12-06");
+  assert.strictEqual(s1.week_of, "2026-11-30");
+  assert.strictEqual(s1.inserted, 2);
+  assert.strictEqual(s1.updated, 0);
+  assert.strictEqual(s1.total, 2);
+
+  // Re-sync same event_date + award_key -> idempotent update (no duplicates)
+  const s2 = h.POST({
+    action: "sync_alliance_star",
+    secret: "adm1",
+    event_number: 31,
+    event_date: "2026-12-06",
+    awards: [
+      { award_key: "mvp", member_name: "BEĖF", stat_value: 15, stat_text: "Earned 15 Performance Point(s) this week" },
+    ],
+  });
+  assert.strictEqual(s2.ok, true);
+  assert.strictEqual(s2.inserted, 0);
+  assert.strictEqual(s2.updated, 1);
+
+  // Add second week (Sunday 2026-12-13 -> Monday 2026-12-07)
+  h.POST({
+    action: "sync_alliance_star",
+    secret: "adm1",
+    event_number: 32,
+    event_date: "2026-12-13",
+    awards: [
+      { page: 5, award_key: "shining_star", member_name: "Javaの先輩", stat_value: 99, stat_text: "Shining Star" },
+    ],
+  });
+
+  // GET ?action=module&name=alliance_star
+  const modAll = h.GET({ action: "module", name: "alliance_star" });
+  assert.strictEqual(modAll.ok, true);
+  assert.strictEqual(modAll.module, "alliance_star");
+  assert.deepStrictEqual(modAll.dates, ["2026-12-13", "2026-12-06"]);
+  assert.deepStrictEqual(modAll.weeks, ["2026-12-07", "2026-11-30"]);
+  assert.strictEqual(modAll.awards.length, 3);
+
+  // Verify deterministic ID, diacritic member_id resolution, and updated stat_value
+  const mvpRow = modAll.awards.find((a) => a.id === "star_2026-12-06_mvp");
+  assert.ok(mvpRow);
+  assert.strictEqual(mvpRow.member_id, "m_beef");
+  assert.strictEqual(mvpRow.stat_value, 15);
+
+  // Filter by week
+  const modWk = h.GET({ action: "module", name: "alliance_star", week: "2026-12-07" });
+  assert.strictEqual(modWk.awards.length, 1);
+  assert.strictEqual(modWk.awards[0].award_key, "shining_star");
+
+  // Test ocr_extract category: "alliance_star"
+  h.setFetchResponder(() => ({
+    getResponseCode: () => 200,
+    getContentText: () => JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              event_number: 32,
+              event_date: "2026-12-13",
+              awards: [
+                { page: 1, award_key: "mvp", award_title: "MVP", member_name: "BEĖF", stat_value: 12, stat_text: "Earned 12 Performance Point(s) this week" },
+              ],
+            }),
+          }],
+        },
+      }],
+    }),
+  }));
+  const ocr = h.POST({
+    action: "ocr_extract",
+    secret: "adm1",
+    category: "alliance_star",
+    images: [{ mimeType: "image/jpeg", data: "AAAA" }],
+  });
+  assert.strictEqual(ocr.ok, true);
+  assert.strictEqual(ocr.event_number, 32);
+  assert.strictEqual(ocr.event_date, "2026-12-13");
+  assert.strictEqual(ocr.awards.length, 1);
+  assert.strictEqual(ocr.awards[0].member_name, "BEĖF");
+});
+
 console.log(`\n${passed} passed\n`);

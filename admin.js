@@ -26,6 +26,7 @@
     lastPendingPush: null,
     ocrRows: [],
     ocrFiles: [],
+    ocrStarMeta: { event_number: "", event_date: "" },
     dirtyMembers: new Map(), // memberId -> partial update obj
     trains: [],
     hiveMaps: [],
@@ -878,11 +879,12 @@
     const extBtn = $("#ocrExtractImagesBtn");
     extBtn.disabled = true;
 
-    const BATCH = 4;
+    const BATCH = cat === "alliance_star" ? 5 : 4;
     const total = state.ocrFiles.length;
     const totalBatches = Math.ceil(total / BATCH);
     const extracted = [];
     let lastModel = "";
+    state.ocrStarMeta = { event_number: "", event_date: "" };
 
     try {
       for (let b = 0; b < total; b += BATCH) {
@@ -898,7 +900,48 @@
         }, 2);
         if (!res || !res.ok) throw new Error((res && res.error) || `Batch ${batchNum} failed`);
         lastModel = res.model || lastModel;
-        for (const e of (res.entries || [])) extracted.push(e);
+        if (cat === "alliance_star") {
+          if (res.event_number) state.ocrStarMeta.event_number = res.event_number;
+          if (res.event_date) {
+            state.ocrStarMeta.event_date = res.event_date;
+            $("#ocrDate").value = res.event_date;
+          }
+          for (const a of (res.awards || [])) extracted.push(a);
+        } else {
+          for (const e of (res.entries || [])) extracted.push(e);
+        }
+      }
+
+      if (cat === "alliance_star") {
+        const byAward = new Map();
+        for (const a of extracted) {
+          if (!a.award_key || !a.member_name) continue;
+          const m = fuzzyMatchMember(a.member_name);
+          byAward.set(a.award_key, {
+            raw: `${a.award_title || a.award_key} (P${a.page || "?"})`,
+            extractedName: a.member_name,
+            memberId: m ? m.id : "",
+            memberName: m ? m.current_name : a.member_name,
+            matched: !!m,
+            rank: String(a.award_key),
+            value: String(a.stat_value !== undefined ? a.stat_value : ""),
+            award_page: a.page || "",
+            award_key: a.award_key,
+            award_title: a.award_title || a.award_key,
+            stat_text: a.stat_text || "",
+            include: true,
+          });
+        }
+        state.ocrRows = [...byAward.values()];
+        if (!state.ocrRows.length) {
+          setStatus("#ocrStatus", "No Alliance Star awards detected in the uploaded screenshots.", "err");
+          $("#ocrPreviewPanel").classList.add("hidden");
+          return;
+        }
+        const evInfo = state.ocrStarMeta.event_number ? `Event #${state.ocrStarMeta.event_number} · ` : "";
+        setStatus("#ocrStatus", `Extracted ${state.ocrRows.length} Alliance Star awards (${evInfo}${state.ocrStarMeta.event_date || "check date"}) via ${lastModel || "Gemini"}. Review & Save below!`, "ok");
+        renderOcrPreview(cat);
+        return;
       }
 
       // Deduplicate players across overlapping screenshots (keep highest value or latest)
@@ -1110,6 +1153,22 @@
           action: "sync_zombie_siege", secret: state.secret, date, author: state.who,
           entries: rows.map((r, i) => ({ member_id: r.memberId, member_name: r.memberName, ranking: i + 1, waves_survived: Number(r.value) || 0, is_perfect: Number(r.value) >= 20 })),
         });
+      } else if (cat === "alliance_star") {
+        res = await apiPost({
+          action: "sync_alliance_star",
+          secret: state.secret,
+          event_number: state.ocrStarMeta.event_number || "",
+          event_date: date,
+          awards: rows.map((r) => ({
+            page: r.award_page || "",
+            award_key: r.award_key || r.rank,
+            award_title: r.award_title || r.award_key || r.rank,
+            member_id: r.memberId,
+            member_name: r.memberName,
+            stat_value: r.value !== "" && !isNaN(Number(r.value)) ? Number(r.value) : r.value,
+            stat_text: r.stat_text || "",
+          })),
+        });
       }
       if (!res || !res.ok) throw new Error((res && res.error) || "Sync failed");
       setStatus("#ocrStatus", `Saved ${rows.length} ${cat} records for ${date} to Google Sheets!`, "ok");
@@ -1287,12 +1346,26 @@
   }
 
   async function autoGenerateNextWeekTrains() {
+    // Pull latest Alliance Star winners (MVP, Good Helper, Shining Star) + VS & Donation leaders
+    let starWinners = [];
+    try {
+      const starMod = await apiGet({ action: "module", name: "alliance_star" });
+      if (starMod && starMod.ok && starMod.dates && starMod.dates.length) {
+        const latestDt = starMod.dates[0];
+        const latestAwards = (starMod.awards || []).filter((a) => a.event_date === latestDt);
+        for (const k of ["mvp", "good_helper", "shining_star", "alliance_champion", "alliance_exercise_mvp"]) {
+          const hit = latestAwards.find((a) => a.award_key === k);
+          if (hit && hit.member_name) starWinners.push(hit.member_name);
+        }
+      }
+    } catch {}
+
     const vsTop = (state.latestSummary.vsByMember || []).slice().sort((a, b) => (b.total || 0) - (a.total || 0));
     const donTop = (state.latestSummary.donByMember || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
-    const pool = [...vsTop.map((x) => x.member_name), ...donTop.map((x) => x.member_name)]
+    const pool = [...starWinners, ...vsTop.map((x) => x.member_name), ...donTop.map((x) => x.member_name)]
       .filter((n, i, a) => n && a.indexOf(n) === i);
     if (pool.length < 4) {
-      setStatus("#trainStatus", "Not enough VS/Donation leaderboard data to auto-generate.", "err");
+      setStatus("#trainStatus", "Not enough Alliance Star / VS / Donation data to auto-generate.", "err");
       return;
     }
 
