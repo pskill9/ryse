@@ -1338,6 +1338,33 @@
 
   // ---------------- TRAINS ----------------
 
+  function parseUtcOffsetHrs(tz) {
+    if (!tz) return null;
+    const s = String(tz).trim();
+    const m = s.match(/(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::(\d{2}))?/i);
+    if (m) return (m[1] === "-" ? -1 : 1) * (Number(m[2]) + Number(m[3] || 0) / 60);
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone: s, timeZoneName: "shortOffset" }).formatToParts(new Date());
+      const tzPart = (parts.find((p) => p.type === "timeZoneName") || {}).value || "";
+      const m2 = tzPart.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/i);
+      if (m2) return (m2[1] === "-" ? -1 : 1) * (Number(m2[2]) + Number(m2[3] || 0) / 60);
+      if (tzPart === "GMT" || tzPart === "UTC") return 0;
+    } catch {}
+    return null;
+  }
+
+  function lookupTrainMember(id, name) {
+    if (id && state.memberById.has(String(id))) return state.memberById.get(String(id));
+    if (name && state.memberByName.has(normalizeKey(name))) return state.memberByName.get(normalizeKey(name));
+    if (name) {
+      const stripped = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+      return state.members.find((m) =>
+        String(m.current_name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim() === stripped
+      ) || null;
+    }
+    return null;
+  }
+
   async function renderTrainsTab() {
     const mod = await ensureModule("trains");
     const rosters = (mod.rosters || []).slice().sort((a, b) => String(b.train_date).localeCompare(String(a.train_date)));
@@ -1350,14 +1377,33 @@
       let riders = [];
       try { riders = JSON.parse(t.riders || "[]"); } catch {}
       const riderNames = riders.map((r) => (typeof r === "string" ? r : r.member_name || r.name)).filter(Boolean);
+      const cm = lookupTrainMember(t.conductor_id, t.conductor_name);
+      const vm = lookupTrainMember(t.vip_id, t.vip_name);
+      const cOff = parseUtcOffsetHrs(cm && cm.timezone);
+      const vOff = parseUtcOffsetHrs(vm && vm.timezone);
+      let tzGapPill = "";
+      if (t.conductor_name && t.vip_name && cOff !== null && vOff !== null) {
+        const d = Math.round(Math.min(Math.abs(cOff - vOff), 24 - Math.abs(cOff - vOff)) * 10) / 10;
+        const cls = d <= 2 ? "pill-pass" : d <= 4 ? "pill-excused" : "pill-fail";
+        tzGapPill = `<span class="pill-tag ${cls}">${d === 0 ? "🕒 Same TZ" : `🕒 ±${d}h`}</span>`;
+      }
       return `<div class="train-card">
         <div class="train-card-head">
           <span class="train-date">🚂 ${esc(dateOnly(t.train_date))}</span>
-          <span class="pill-tag pill-info">${esc(t.departure_time || "20:00")}</span>
+          <span style="display:flex;gap:6px;align-items:center;">
+            ${tzGapPill}
+            <span class="pill-tag pill-info">${esc(t.departure_time || "20:00")}</span>
+          </span>
         </div>
         <div style="font-weight:700;margin-bottom:6px;">${esc(t.train_name || "Alliance Train")}</div>
-        <div class="train-slot"><span class="muted">Conductor</span><span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong></span></div>
-        <div class="train-slot"><span class="muted">VIP</span><span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong></span></div>
+        <div class="train-slot">
+          <span class="muted">Conductor</span>
+          <span class="cmd-cell">${t.conductor_name ? avatarHtml(t.conductor_name, "sm") : ""}<strong>${esc(t.conductor_name || "—")}</strong>${cm && cm.timezone ? ` <span class="pill-tag pill-info">${esc(cm.timezone)}</span>` : ""}</span>
+        </div>
+        <div class="train-slot">
+          <span class="muted">VIP</span>
+          <span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong>${vm && vm.timezone ? ` <span class="pill-tag pill-info">${esc(vm.timezone)}</span>` : ""}</span>
+        </div>
         ${riderNames.length ? `<div class="train-slot"><span class="muted">Riders (${riderNames.length})</span><span style="text-align:right;max-width:65%;font-size:12px;">${esc(riderNames.join(", "))}</span></div>` : ""}
         ${t.notes ? `<p class="hint" style="margin-top:6px;">${esc(t.notes)}</p>` : ""}
       </div>`;
