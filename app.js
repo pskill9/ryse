@@ -1682,8 +1682,13 @@
 
   // ---------------- NAVIGATION & WIRING ----------------
 
-  function switchTab(tabName) {
+  function switchTab(tabName, updateHash = true) {
+    const valid = ["overview", "members", "vs", "donations", "events", "trains", "hive"];
+    if (!valid.includes(tabName)) tabName = "overview";
     state.tab = tabName;
+    if (updateHash && location.hash.replace(/^#/, "").split("/")[0] !== tabName) {
+      history.replaceState(null, "", tabName === "overview" ? location.pathname + location.search : "#" + tabName);
+    }
     $$("#mainNav .nav-tab").forEach((b) => {
       const on = b.dataset.tab === tabName;
       b.classList.toggle("active", on);
@@ -1697,6 +1702,21 @@
     if (tabName === "events") renderEventsTab().catch((e) => showError(e.message));
     if (tabName === "trains") renderTrainsTab().catch((e) => showError(e.message));
     if (tabName === "hive") renderHiveAndReportsTab().catch((e) => showError(e.message));
+  }
+
+  function applyHashRoute() {
+    const raw = location.hash.replace(/^#/, "").trim();
+    if (!raw) return;
+    const [tab, sub] = raw.split("/");
+    if (tab === "events" && sub && ["alliance_star", "exercise", "desert_storm", "zombie_siege"].includes(sub)) {
+      state.activeEventSub = sub;
+    }
+    if (tab === "alliance_star") {
+      state.activeEventSub = "alliance_star";
+      switchTab("events", false);
+      return;
+    }
+    switchTab(tab, false);
   }
 
   function openMemberDossier(memberId, memberName) {
@@ -1922,6 +1942,8 @@
     } catch {}
 
     await loadLive(false);
+    applyHashRoute();
+    window.addEventListener("hashchange", applyHashRoute);
     initPush();
     // Refresh live countdown chips every 30s
     setInterval(renderAlertsAndShoutouts, 30000);
