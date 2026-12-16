@@ -295,18 +295,28 @@
     if (!keyRes || !keyRes.ok) throw new Error((keyRes && keyRes.error) || "push_key failed");
 
     const crypto = await getPushCrypto();
+    const signingKey = await crypto.importVapidPrivateKey(keyRes.publicKey, keyRes.privateKey);
+    const vapid = { publicKey: keyRes.publicKey, subject: keyRes.subject, signingKey };
+    const payloadStr = typeof payload === "string" ? payload : JSON.stringify(payload);
+
     const built = [];
+    let lastEncryptErr = null;
     for (const sub of subs) {
       try {
-        const msg = await crypto.buildPushRequest(
-          { endpoint: sub.endpoint, keys: sub.keys },
-          payload,
-          { publicKey: keyRes.publicKey, privateKey: keyRes.privateKey, subject: keyRes.subject }
-        );
+        const msg = await crypto.buildPush({
+          subscription: { endpoint: sub.endpoint, keys: sub.keys },
+          payload: payloadStr,
+          vapid,
+          urgency: "high",
+        });
         built.push({ endpoint: msg.endpoint, headers: msg.headers, bodyB64: msg.bodyB64 });
       } catch (e) {
+        lastEncryptErr = e;
         console.warn("Skip bad sub", sub.username, e);
       }
+    }
+    if (!built.length && lastEncryptErr) {
+      throw new Error("Push encryption failed: " + (lastEncryptErr.message || lastEncryptErr));
     }
 
     const allResults = [];
