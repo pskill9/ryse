@@ -85,24 +85,6 @@
           <p class="hero-note" id="heroNote">Loading alliance snapshots…</p>
         </div>
       </div>
-
-      <div class="stat-row" id="heroStats"></div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Alliance Total Power Trajectory</h2>
-          <div class="head-controls">
-            <div class="seg-tabs" id="allianceProject" role="tablist" aria-label="Projection"></div>
-            <label class="proj-custom hidden" id="projCustom">
-              <input type="number" id="projDaysInput" min="1" max="180" step="1" inputmode="numeric" aria-label="Days">
-              <span>d</span>
-            </label>
-            <div class="seg-tabs" id="allianceRange" role="tablist" aria-label="Range"></div>
-          </div>
-        </div>
-        <div class="chart" id="allianceChart"></div>
-        <p class="hint hidden" id="projNote"></p>
-      </div>
     </section>
 
     <!-- Active Shoutouts -->
@@ -113,12 +95,6 @@
       <div class="callout-list" id="shoutoutList"></div>
     </section>
 
-    <!-- Alliance Charter -->
-    <section class="section" id="charterSection">
-      <div class="section-head"><h2 class="section-title">Alliance Charter</h2></div>
-      <div class="panel" id="charterBody"></div>
-    </section>
-
     <!-- Alliance Leadership (R5 Leader & Appointed R4 Positions) -->
     <section class="section hidden" id="leadershipSection">
       <div class="section-head">
@@ -126,6 +102,17 @@
         <span class="hint" style="margin:0;">Leader · Warlord · Recruiter · Muse · Butler</span>
       </div>
       <div class="leadership-grid" id="leadershipGrid"></div>
+    </section>
+
+    <!-- Alliance Charter -->
+    <section class="section" id="charterSection">
+      <div class="section-head"><h2 class="section-title">Alliance Charter</h2></div>
+      <div class="panel" id="charterBody"></div>
+    </section>
+
+    <!-- Total Power Ribbon -->
+    <section class="section">
+      <div class="stat-row" id="heroStats" style="margin-bottom:0;"></div>
     </section>
 
     <!-- Highlights Grid (Ashed Dashboard parity) -->
@@ -183,6 +170,25 @@
     <section class="section hidden" id="hofSection">
       <div class="section-head"><h2 class="section-title">Hall of Fame &amp; Commendations</h2></div>
       <div class="hof-grid" id="hofGrid"></div>
+    </section>
+
+    <!-- Alliance Total Power Trajectory (Footer) -->
+    <section class="section" id="trajectorySection">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Alliance Total Power Trajectory</h2>
+          <div class="head-controls">
+            <div class="seg-tabs" id="allianceProject" role="tablist" aria-label="Projection"></div>
+            <label class="proj-custom hidden" id="projCustom">
+              <input type="number" id="projDaysInput" min="1" max="180" step="1" inputmode="numeric" aria-label="Days">
+              <span>d</span>
+            </label>
+            <div class="seg-tabs" id="allianceRange" role="tablist" aria-label="Range"></div>
+          </div>
+        </div>
+        <div class="chart" id="allianceChart"></div>
+        <p class="hint hidden" id="projNote"></p>
+      </div>
     </section>
   </div>
 
