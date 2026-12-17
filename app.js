@@ -128,12 +128,31 @@
     return { R5: 5, R4: 4, R3: 3, R2: 2, R1: 1 }[String(r || "").toUpperCase()] || 0;
   }
 
-  function avatarHtml(name, size = "") {
+  const ALLOWED_AVATAR_STYLES = new Set(["adventurer", "bottts", "pixel-art", "lorelei", "avataaars", "fun-emoji"]);
+
+  function avatarHtml(name, size = "", avatarOverride = "") {
     const clean = String(name || "?").trim();
     const chars = [...clean.replace(/^\[[^\]]+\]\s*/, "")];
     const initials = (chars.slice(0, 2).join("") || "?").toUpperCase();
+    let rawSpec = String(avatarOverride || "").trim();
+    if (!rawSpec && clean) {
+      const mem = state.memberByName.get(normalizeKey(clean));
+      if (mem && mem.avatar) rawSpec = String(mem.avatar).trim();
+    }
+    let style = CFG.avatarStyle || "adventurer";
+    let seed = clean.toLowerCase();
+    if (rawSpec.includes(":")) {
+      const idx = rawSpec.indexOf(":");
+      const st = rawSpec.slice(0, idx).trim();
+      const sd = rawSpec.slice(idx + 1).trim();
+      if (ALLOWED_AVATAR_STYLES.has(st) && sd) {
+        style = st;
+        seed = sd;
+      }
+    }
+    const hashSrc = rawSpec || clean;
     let hash = 0;
-    for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    for (let i = 0; i < hashSrc.length; i++) hash = ((hash << 5) - hash + hashSrc.charCodeAt(i)) | 0;
     const palettes = [
       ["#1e3a8a", "#3b82f6", "1e3a8a"],
       ["#92400e", "#f59e0b", "92400e"],
@@ -144,9 +163,7 @@
       ["#312e81", "#6366f1", "312e81"],
     ];
     const [c1, c2, bgHex] = palettes[Math.abs(hash) % palettes.length];
-    const style = encodeURIComponent(CFG.avatarStyle || "adventurer");
-    const seed = encodeURIComponent(clean.toLowerCase());
-    const url = `https://api.dicebear.com/9.x/${style}/svg?seed=${seed}&backgroundColor=${bgHex}&scale=95`;
+    const url = `https://api.dicebear.com/9.x/${encodeURIComponent(style)}/svg?seed=${encodeURIComponent(seed)}&backgroundColor=${bgHex}&scale=95`;
     const cls = size === "lg" || size === true ? " lg" : (size === "sm" ? " sm" : "");
     return `<span class="cmd-avatar${cls}" style="background:linear-gradient(135deg,${c1},${c2})"><span>${esc(initials)}</span><img src="${url}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
   }

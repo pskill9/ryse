@@ -747,6 +747,27 @@ table.data-table tr:last-child td { border-bottom: none; }
   box-shadow: 0 0 14px rgba(52, 211, 153, 0.55), 0 4px 12px rgba(0, 0, 0, 0.55);
 }
 
+/* ---------------- AVATAR PICKER ---------------- */
+.avatar-picker-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 8px;
+  margin-top: 6px;
+}
+.avatar-opt {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 7px 4px; border-radius: 12px; cursor: pointer;
+  background: var(--surface); border: 1.5px solid var(--border);
+  color: var(--muted); font-size: 10.5px; font-weight: 600;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.avatar-opt:hover { border-color: var(--border-gold); transform: translateY(-1px); color: #fff; }
+.avatar-opt.selected {
+  border-color: var(--gold-bright);
+  background: rgba(240, 190, 73, 0.16);
+  color: var(--gold-bright);
+  box-shadow: 0 0 16px rgba(240, 190, 73, 0.25);
+}
+.avatar-opt .cmd-avatar { width: 40px; height: 40px; border-radius: 11px; }
+
 /* ---------------- ADMIN SPECIFIC ---------------- */
 .alert-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .quick-say { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

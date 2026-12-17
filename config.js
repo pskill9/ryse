@@ -137,4 +137,26 @@ window.ALLIANCE_CONFIG = {
   },
 
   footerMotto: "Server 2254 · [RYsE] Rise of Dominion · Together, we RYsE!",
+
+  avatarPresets: [
+    { id: "", label: "Auto" },
+    { id: "adventurer:valkyrie", label: "Valkyrie" },
+    { id: "adventurer:titan", label: "Titan" },
+    { id: "adventurer:viper", label: "Viper" },
+    { id: "adventurer:phoenix", label: "Phoenix" },
+    { id: "adventurer:shadow", label: "Shadow" },
+    { id: "adventurer:paladin", label: "Paladin" },
+    { id: "bottts:mech-alpha", label: "Mech Alpha" },
+    { id: "bottts:iron-vanguard", label: "Vanguard" },
+    { id: "bottts:cyber-scout", label: "Cyber Scout" },
+    { id: "bottts:steel-warden", label: "Warden" },
+    { id: "pixel-art:tank-ace", label: "Tank Ace" },
+    { id: "pixel-art:star-general", label: "General" },
+    { id: "pixel-art:night-ops", label: "Night Ops" },
+    { id: "lorelei:strategist", label: "Strategist" },
+    { id: "lorelei:sentinel", label: "Sentinel" },
+    { id: "avataaars:commander", label: "Commander" },
+    { id: "fun-emoji:fire-king", label: "Fire King" },
+    { id: "fun-emoji:cool-ace", label: "Cool Ace" },
+  ],
 };

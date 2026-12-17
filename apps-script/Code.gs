@@ -2750,7 +2750,7 @@ function memberUpdateProfile(ss, params) {
   if (!auth.ok) return { ok: false, error: auth.error };
 
   var rec = { id: auth.memberId };
-  var selfAllowed = ['location', 'timezone', 'notes', 'profession', 'current_squad_power'];
+  var selfAllowed = ['location', 'timezone', 'notes', 'profession', 'current_squad_power', 'avatar'];
   var touched = [];
   for (var i = 0; i < selfAllowed.length; i++) {
     var k = selfAllowed[i];

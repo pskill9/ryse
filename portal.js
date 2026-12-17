@@ -18,6 +18,7 @@
     member: null,
     vacations: [],
     devices: [],
+    selectedAvatar: "",
     pushReg: null,
     pushSub: null,
   };
@@ -67,19 +68,33 @@
     return res.json();
   }
 
-  function avatarHtml(name, lg = false) {
+  const ALLOWED_AVATAR_STYLES = new Set(["adventurer", "bottts", "pixel-art", "lorelei", "avataaars", "fun-emoji"]);
+
+  function avatarHtml(name, lg = false, avatarSpec = "") {
     const clean = String(name || "?").trim();
     const initials = ([...clean].slice(0, 2).join("") || "?").toUpperCase();
+    const rawSpec = String(avatarSpec || "").trim();
+    let style = CFG.avatarStyle || "adventurer";
+    let seed = clean.toLowerCase();
+    if (rawSpec.includes(":")) {
+      const idx = rawSpec.indexOf(":");
+      const st = rawSpec.slice(0, idx).trim();
+      const sd = rawSpec.slice(idx + 1).trim();
+      if (ALLOWED_AVATAR_STYLES.has(st) && sd) {
+        style = st;
+        seed = sd;
+      }
+    }
+    const hashSrc = rawSpec || clean;
     let hash = 0;
-    for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    for (let i = 0; i < hashSrc.length; i++) hash = ((hash << 5) - hash + hashSrc.charCodeAt(i)) | 0;
     const palettes = [
       ["#1e3a8a", "#3b82f6", "1e3a8a"], ["#92400e", "#f59e0b", "92400e"],
       ["#0f766e", "#10b981", "0f766e"], ["#5b21b6", "#8b5cf6", "5b21b6"],
       ["#075985", "#38bdf8", "075985"], ["#9f1239", "#fb7185", "9f1239"],
     ];
     const [c1, c2, bgHex] = palettes[Math.abs(hash) % palettes.length];
-    const style = encodeURIComponent(CFG.avatarStyle || "adventurer");
-    const url = `https://api.dicebear.com/9.x/${style}/svg?seed=${encodeURIComponent(clean.toLowerCase())}&backgroundColor=${bgHex}&scale=95`;
+    const url = `https://api.dicebear.com/9.x/${encodeURIComponent(style)}/svg?seed=${encodeURIComponent(seed)}&backgroundColor=${bgHex}&scale=95`;
     return `<span class="cmd-avatar${lg ? " lg" : ""}" style="background:linear-gradient(135deg,${c1},${c2})"><span>${esc(initials)}</span><img src="${url}" alt="" loading="lazy" onerror="this.remove()"></span>`;
   }
 
@@ -209,13 +224,12 @@
 
   // ---------------- RENDER WORKSPACE ----------------
 
-  function renderPortalWorkspace() {
+  function renderMemberHero() {
     const m = state.member;
     if (!m) return;
     const clock = computeLocalClock(m.timezone);
-
     $("#memberHero").innerHTML = `
-      ${avatarHtml(m.current_name, true)}
+      ${avatarHtml(m.current_name, true, state.selectedAvatar)}
       <div>
         <p class="eyebrow">Authenticated Commander · ${esc(m.rank || "R1")}</p>
         <h1 class="hero-title" style="font-size:26px;">${esc(m.current_name)}</h1>
@@ -226,6 +240,43 @@
         </p>
       </div>
     `;
+  }
+
+  function renderAvatarPicker() {
+    const m = state.member;
+    const grid = $("#avatarPickerGrid");
+    if (!m || !grid) return;
+    const presets = CFG.avatarPresets || [{ id: "", label: "Auto" }];
+    const cur = state.selectedAvatar || "";
+    const isCustom = cur && !presets.some((p) => p.id === cur);
+    const items = isCustom ? [...presets, { id: cur, label: "Custom" }] : presets;
+
+    const lbl = items.find((p) => p.id === cur);
+    const lblEl = $("#avatarChoiceLabel");
+    if (lblEl) lblEl.textContent = lbl ? `(${lbl.label})` : "(Custom)";
+
+    grid.innerHTML = items.map((p) => `
+      <button type="button" class="avatar-opt ${p.id === cur ? "selected" : ""}" data-avatar-id="${esc(p.id)}" title="${esc(p.label)}">
+        ${avatarHtml(m.current_name, false, p.id)}
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60px;">${esc(p.label)}</span>
+      </button>
+    `).join("");
+
+    grid.onclick = (e) => {
+      const btn = e.target.closest("[data-avatar-id]");
+      if (!btn) return;
+      state.selectedAvatar = btn.dataset.avatarId || "";
+      renderAvatarPicker();
+      renderMemberHero();
+    };
+  }
+
+  function renderPortalWorkspace() {
+    const m = state.member;
+    if (!m) return;
+    state.selectedAvatar = String(m.avatar || "").trim();
+    renderMemberHero();
+    renderAvatarPicker();
 
     $("#profLocation").value = m.location || "";
     $("#profTimezone").value = m.timezone || "";
@@ -248,6 +299,7 @@
       const r = await apiPost({
         action: "member_update_profile",
         token: state.token,
+        avatar: state.selectedAvatar || "",
         location: $("#profLocation").value.trim(),
         timezone: $("#profTimezone").value.trim(),
         profession: $("#profProfession").value,
@@ -439,6 +491,14 @@
     $("#claimSubmitBtn").onclick = doClaim;
     $("#signOutBtn").onclick = signOut;
     $("#saveProfileBtn").onclick = saveProfile;
+    $("#shuffleAvatarBtn").onclick = () => {
+      const styles = ["adventurer", "bottts", "pixel-art", "lorelei", "avataaars", "fun-emoji"];
+      const st = styles[Math.floor(Math.random() * styles.length)];
+      const randSeed = "ryse-" + Math.random().toString(36).slice(2, 8);
+      state.selectedAvatar = `${st}:${randSeed}`;
+      renderAvatarPicker();
+      renderMemberHero();
+    };
     $("#profTimezone").addEventListener("input", updateClockPreview);
     $("#portalPushToggleBtn").onclick = togglePortalPush;
 
