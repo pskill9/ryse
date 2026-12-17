@@ -1248,19 +1248,98 @@
     ]);
 
     const pendingUnm = ((unmRes && unmRes.data) || []).filter((u) => String(u.status || "").toLowerCase() !== "resolved");
-    $("#unmatchedList").innerHTML = pendingUnm.map((u) => `
-      <div class="callout-card" style="margin-bottom:8px;">
+    const memberOpts = `<option value="">— Pick existing commander —</option>` +
+      state.members.slice()
+        .sort((a, b) => {
+          const sa = String(a.status).toLowerCase() === "active" ? 0 : 1;
+          const sb = String(b.status).toLowerCase() === "active" ? 0 : 1;
+          return sa - sb || a.current_name.localeCompare(b.current_name);
+        })
+        .map((m) => `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)}${String(m.status).toLowerCase() !== "active" ? " · " + esc(m.status) : ""})</option>`)
+        .join("");
+
+    $("#unmatchedList").innerHTML = pendingUnm.map((u) => {
+      const guess = fuzzyMatchMember(u.name);
+      return `
+      <div class="callout-card" style="margin-bottom:10px;" data-unm-card="${esc(u.id)}" data-unm-name="${esc(u.name)}">
         <div class="callout-top">
           <strong>${esc(u.name)}</strong>
           <span class="pill-tag pill-excused">${esc(u.source || "ocr")}</span>
         </div>
-        <div class="picker-row">
-          <button type="button" class="btn-primary btn-sm" data-resolve-unm="${esc(u.id)}">Mark Resolved</button>
+        <div class="picker-row" style="margin-top:8px;">
+          <select class="unm-match-sel" style="flex:1;min-width:170px;" data-guess-id="${esc(guess ? guess.id : "")}">${memberOpts}</select>
+          <button type="button" class="btn-primary btn-sm" data-link-unm="${esc(u.id)}">Match &amp; Save Alias</button>
+        </div>
+        <div class="picker-row" style="margin-top:6px;">
+          <button type="button" class="btn-ghost btn-sm" data-create-unm="${esc(u.id)}">+ Create Member</button>
+          <button type="button" class="btn-ghost btn-sm" data-resolve-unm="${esc(u.id)}">Mark Resolved</button>
           <button type="button" class="btn-danger btn-sm" data-del-unm="${esc(u.id)}">Delete</button>
         </div>
-      </div>`).join("") || `<p class="muted">No unresolved unmatched names.</p>`;
+      </div>`;
+    }).join("") || `<p class="muted">No unresolved unmatched names.</p>`;
+
+    $$("#unmatchedList .unm-match-sel").forEach((sel) => {
+      if (sel.dataset.guessId) sel.value = sel.dataset.guessId;
+    });
 
     $("#unmatchedList").onclick = async (e) => {
+      const linkBtn = e.target.closest("[data-link-unm]");
+      if (linkBtn) {
+        const card = linkBtn.closest("[data-unm-card]");
+        const sel = $(".unm-match-sel", card);
+        const targetId = sel && sel.value;
+        const rawName = card.dataset.unmName || "";
+        if (!targetId) {
+          setStatus("#rosterStatus", "Select an existing commander to match first.", "err");
+          return;
+        }
+        const m = state.members.find((x) => String(x.id) === String(targetId));
+        if (!m) return;
+        linkBtn.disabled = true;
+        setStatus("#rosterStatus", `Linking "${rawName}" as alias of ${m.current_name}…`);
+        let prev = [];
+        try {
+          const parsed = JSON.parse(m.previous_names || "[]");
+          if (Array.isArray(parsed)) prev = parsed;
+        } catch {
+          prev = String(m.previous_names || "").split(/[,;|]/).map((s) => s.trim()).filter(Boolean);
+        }
+        if (rawName && normalizeKey(rawName) !== normalizeKey(m.current_name) && !prev.some((p) => normalizeKey(p) === normalizeKey(rawName))) {
+          prev.push(rawName);
+        }
+        const [mRes, uRes] = await Promise.all([
+          apiPost({ action: "entity_upsert", secret: state.secret, sheet: "Members", record: { id: m.id, previous_names: JSON.stringify(prev) } }),
+          apiPost({ action: "entity_upsert", secret: state.secret, sheet: "UnmatchedNames", record: { id: linkBtn.dataset.linkUnm, status: "resolved", matched_member_id: m.id, matched_member_name: m.current_name } }),
+        ]);
+        if (mRes.ok && uRes.ok) {
+          setStatus("#rosterStatus", `Linked "${rawName}" → ${m.current_name} (saved to previous_names & resolved).`, "ok");
+          await loadAdminBaseData();
+          renderRosterAdminTab();
+        } else {
+          setStatus("#rosterStatus", (mRes && mRes.error) || (uRes && uRes.error) || "Failed to match", "err");
+          linkBtn.disabled = false;
+        }
+        return;
+      }
+      const createBtn = e.target.closest("[data-create-unm]");
+      if (createBtn) {
+        const card = createBtn.closest("[data-unm-card]");
+        const rawName = card.dataset.unmName || "";
+        if (!rawName || !confirm(`Create a new active R1 member named "${rawName}" and mark resolved?`)) return;
+        createBtn.disabled = true;
+        const mRes = await apiPost({
+          action: "entity_upsert", secret: state.secret, sheet: "Members",
+          record: { current_name: rawName, rank: "R1", status: "active", join_date: todayIso() },
+        });
+        await apiPost({
+          action: "entity_upsert", secret: state.secret, sheet: "UnmatchedNames",
+          record: { id: createBtn.dataset.createUnm, status: "resolved", matched_member_id: mRes.id || "", matched_member_name: rawName },
+        });
+        setStatus("#rosterStatus", `Created member "${rawName}" and resolved queue item.`, "ok");
+        await loadAdminBaseData();
+        renderRosterAdminTab();
+        return;
+      }
       const rBtn = e.target.closest("[data-resolve-unm]");
       if (rBtn) {
         await apiPost({ action: "entity_upsert", secret: state.secret, sheet: "UnmatchedNames", record: { id: rBtn.dataset.resolveUnm, status: "resolved" } });
@@ -1326,6 +1405,7 @@
         <td><input type="text" data-field="power_level" value="${esc(m.power_level || "")}" style="width:88px;"></td>
         <td><input type="text" data-field="current_total_hero_power" value="${esc(m.current_total_hero_power || "")}" style="width:88px;"></td>
         <td><input type="text" data-field="current_kills" value="${esc(m.current_kills || "")}" style="width:88px;"></td>
+        <td><button type="button" class="btn-danger btn-sm" data-del-member="${esc(m.id)}" data-del-name="${esc(m.current_name)}">Delete</button></td>
       </tr>`).join("");
 
     tbody.onchange = (e) => {
@@ -1337,6 +1417,26 @@
       cur[field] = e.target.value;
       state.dirtyMembers.set(id, cur);
       setStatus("#rosterStatus", `${state.dirtyMembers.size} member(s) modified — click Save Modified Rows.`, "");
+    };
+
+    tbody.onclick = async (e) => {
+      const delBtn = e.target.closest("[data-del-member]");
+      if (!delBtn) return;
+      const mid = delBtn.dataset.delMember;
+      const mname = delBtn.dataset.delName || mid;
+      if (!confirm(`Permanently delete "${mname}" from the Members sheet?\n\nTip: If they left the alliance and you want to keep their historical VS/trophy records, click Cancel and set Status to "former" instead.`)) return;
+      delBtn.disabled = true;
+      setStatus("#rosterStatus", `Deleting ${mname}…`);
+      const res = await apiPost({ action: "entity_delete", secret: state.secret, sheet: "Members", id: mid });
+      if (res && res.ok) {
+        state.dirtyMembers.delete(mid);
+        setStatus("#rosterStatus", `Deleted member "${mname}".`, "ok");
+        await loadAdminBaseData();
+        renderMassEditTable();
+      } else {
+        setStatus("#rosterStatus", (res && res.error) || "Delete failed", "err");
+        delBtn.disabled = false;
+      }
     };
   }
 
