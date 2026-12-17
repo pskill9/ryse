@@ -71,9 +71,6 @@
 
 <div class="banner banner-error hidden" id="errorBanner"></div>
 <div class="alerts" id="alertBar" role="status" aria-live="polite"></div>
-<div class="shoutout-ribbon hidden" id="shoutoutsSection" role="region" aria-label="Shoutouts and Announcements">
-  <div class="shoutout-ribbon-list" id="shoutoutList"></div>
-</div>
 
 <main id="app">
 
@@ -99,6 +96,11 @@
       <div class="leadership-grid" id="leadershipGrid"></div>
     </section>
 
+    <!-- Shoutouts & Announcements Ribbon -->
+    <section class="shoutout-ribbon hidden" id="shoutoutsSection" role="region" aria-label="Shoutouts and Announcements">
+      <div class="shoutout-ribbon-list" id="shoutoutList"></div>
+    </section>
+
     <!-- Alliance Charter -->
     <section class="section" id="charterSection">
       <div class="section-head"><h2 class="section-title">Alliance Charter</h2></div>
@@ -108,6 +110,12 @@
     <!-- Total Power Ribbon -->
     <section class="section">
       <div class="stat-row" id="heroStats" style="margin-bottom:0;"></div>
+    </section>
+
+    <!-- New Arrivals -->
+    <section class="section hidden" id="newcomersSection">
+      <div class="section-head"><h2 class="section-title">New Arrivals</h2></div>
+      <div class="panel"><div class="chips" id="newcomersList"></div></div>
     </section>
 
     <!-- Highlights Grid (Ashed Dashboard parity) -->
@@ -153,12 +161,6 @@
     <section class="section hidden" id="vacationsSection">
       <div class="section-head"><h2 class="section-title">🏖️ On Vacation &amp; Exempt</h2></div>
       <div class="panel"><div class="chips" id="vacationsList"></div></div>
-    </section>
-
-    <!-- New Arrivals -->
-    <section class="section hidden" id="newcomersSection">
-      <div class="section-head"><h2 class="section-title">New Arrivals</h2></div>
-      <div class="panel"><div class="chips" id="newcomersList"></div></div>
     </section>
 
     <!-- Hall of Fame -->
