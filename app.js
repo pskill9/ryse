@@ -34,6 +34,7 @@
     compareIds: [],
     compareMode: "power", // power | indexed
     activeEventSub: "alliance_star",
+    selectedServerHour: null,
   };
 
   const PUSH = {
@@ -1635,6 +1636,447 @@
     }).join("");
   }
 
+  // ---------------- TIMEZONES & GLOBAL WORLD MAP ----------------
+
+  const COUNTRY_COORDS = {
+    canada: [51.0, -96.5],
+    "united states": [39.5, -98.35],
+    usa: [39.5, -98.35],
+    mexico: [23.6, -102.5],
+    "trinidad and tobago": [10.69, -61.22],
+    cuba: [21.52, -77.78],
+    bahamas: [25.03, -77.39],
+    turkey: [39.0, 35.2],
+    indonesia: [-2.5, 118.0],
+    "saudi arabia": [23.88, 45.08],
+    syria: [34.8, 38.99],
+    morocco: [31.79, -7.09],
+    qatar: [25.35, 51.18],
+    "united arab emirates": [23.42, 53.85],
+    uae: [23.42, 53.85],
+    "south korea": [35.91, 127.77],
+    korea: [35.91, 127.77],
+    france: [46.23, 2.21],
+    lebanon: [33.85, 35.86],
+    yemen: [15.55, 48.52],
+    libya: [26.34, 17.23],
+    bahrain: [26.07, 50.55],
+    egypt: [26.82, 30.8],
+    philippines: [12.88, 121.77],
+    palestine: [31.95, 35.23],
+    "united kingdom": [54.5, -2.5],
+    uk: [54.5, -2.5],
+    germany: [51.16, 10.45],
+    netherlands: [52.13, 5.29],
+    spain: [40.46, -3.75],
+    italy: [41.87, 12.57],
+    poland: [51.92, 19.15],
+    brazil: [-14.24, -51.93],
+    argentina: [-38.42, -63.62],
+    australia: [-25.27, 133.77],
+    japan: [36.2, 138.25],
+    india: [20.59, 78.96],
+    russia: [61.52, 105.32],
+    singapore: [1.35, 103.82],
+    malaysia: [4.21, 101.98],
+    vietnam: [14.06, 108.28],
+    thailand: [15.87, 100.99],
+    iraq: [33.22, 43.68],
+    jordan: [30.59, 36.24],
+    kuwait: [29.31, 47.48],
+    oman: [21.47, 55.98],
+    "south africa": [-30.56, 22.94],
+    venezuela: [6.42, -66.59],
+    colombia: [4.57, -74.3],
+    chile: [-35.68, -71.54],
+  };
+
+  function stripCountryFlag(loc) {
+    return String(loc || "")
+      .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function formatLiveClockForOffset(offsetHrs) {
+    if (offsetHrs === null || offsetHrs === undefined) return "—";
+    const shifted = new Date(Date.now() + offsetHrs * 3600000);
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      hour: "numeric",
+      minute: "2-digit",
+      weekday: "short",
+    }).format(shifted);
+  }
+
+  function currentServerDateAndHour() {
+    // Last War Server Time = GMT-2
+    const srv = new Date(Date.now() - 2 * 3600000);
+    const hh = srv.getUTCHours();
+    const mm = String(srv.getUTCMinutes()).padStart(2, "0");
+    return {
+      hour: hh,
+      label: `${String(hh).padStart(2, "0")}:${mm} Server (GMT-2)`,
+    };
+  }
+
+  function computeHourlyServerActivity(activeMembers) {
+    const tracked = activeMembers
+      .map((m) => ({ m, off: parseUtcOffsetHrs(m.timezone) }))
+      .filter((x) => x.off !== null);
+
+    const hours = [];
+    for (let srvH = 0; srvH < 24; srvH++) {
+      const utcH = (srvH + 2) % 24;
+      const prime = [];
+      const awake = [];
+      const sleeping = [];
+      for (const { m, off } of tracked) {
+        const locH = ((utcH + off) % 24 + 24) % 24;
+        if (locH >= 17 && locH < 23) prime.push({ m, off, locH });
+        else if (locH >= 8 && locH < 17) awake.push({ m, off, locH });
+        else sleeping.push({ m, off, locH });
+      }
+      const online = prime.length + awake.length;
+      const score = prime.length * 1.0 + awake.length * 0.65;
+      hours.push({
+        srvH,
+        label: `${String(srvH).padStart(2, "0")}:00`,
+        prime,
+        awake,
+        sleeping,
+        online,
+        score,
+        pctOnline: tracked.length ? Math.round((online / tracked.length) * 100) : 0,
+        pctPrime: tracked.length ? Math.round((prime.length / tracked.length) * 100) : 0,
+      });
+    }
+    return { trackedCount: tracked.length, hours };
+  }
+
+  let leafletLoadPromise = null;
+  let worldMapInstance = null;
+  let worldMapMarkers = new Map();
+
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletLoadPromise) return leafletLoadPromise;
+    leafletLoadPromise = new Promise((resolve, reject) => {
+      if (!document.getElementById("leaflet-css")) {
+        const link = document.createElement("link");
+        link.id = "leaflet-css";
+        link.rel = "stylesheet";
+        link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+        document.head.appendChild(link);
+      }
+      const sc = document.createElement("script");
+      sc.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+      sc.onload = () => resolve(window.L);
+      sc.onerror = () => reject(new Error("Could not load map library"));
+      document.head.appendChild(sc);
+    });
+    return leafletLoadPromise;
+  }
+
+  function renderTzHourDetail(hourObj, totalTracked) {
+    const box = $("#tzHourDetail");
+    if (!hourObj || !box) return;
+    const todayIsoStr = new Date().toISOString().slice(0, 10);
+    const viewerLoc = formatViewerLocalTime(hourObj.label, todayIsoStr);
+    const fmtChip = ({ m, locH }) => {
+      const hh = String(Math.floor(locH)).padStart(2, "0");
+      const mm = String(Math.round((locH % 1) * 60)).padStart(2, "0");
+      return `<span class="chip" style="cursor:pointer;" data-open-member="${esc(m.id)}">${avatarHtml(m.current_name, "sm")}<strong>${esc(m.current_name)}</strong> <span class="muted mono">${hh}:${mm}</span></span>`;
+    };
+    box.classList.remove("hidden");
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <strong style="font-family:var(--font-display);font-size:16px;color:var(--gold-bright);">🕒 ${esc(hourObj.label)} Server</strong>
+          ${viewerLoc ? `<span class="pill-tag pill-info" style="margin-left:8px;">Your time: ${esc(viewerLoc)}</span>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <span class="pill-tag pill-excused">🔥 Prime: ${hourObj.prime.length}</span>
+          <span class="pill-tag pill-info">☀️ Daytime: ${hourObj.awake.length}</span>
+          <span class="pill-tag pill-pass">Total Awake: ${hourObj.online}/${totalTracked} (${hourObj.pctOnline}%)</span>
+        </div>
+      </div>
+      ${hourObj.prime.length ? `<div style="margin-bottom:10px;"><div class="hint" style="margin:0 0 6px;color:var(--gold-bright);">🔥 In Evening Prime Time (17:00–23:00 local) — ${hourObj.prime.length}</div><div class="chips" style="margin:0;">${hourObj.prime.map(fmtChip).join("")}</div></div>` : ""}
+      ${hourObj.awake.length ? `<div><div class="hint" style="margin:0 0 6px;color:var(--cyan);">☀️ Awake Daytime (08:00–17:00 local) — ${hourObj.awake.length}</div><div class="chips" style="margin:0;">${hourObj.awake.map(fmtChip).join("")}</div></div>` : ""}
+    `;
+  }
+
+  async function renderTimezonesTab() {
+    const active = state.members.filter((m) => m.statusNorm === "active");
+    const srvNow = currentServerDateAndHour();
+    const { trackedCount, hours } = computeHourlyServerActivity(active);
+    const todayIsoStr = new Date().toISOString().slice(0, 10);
+
+    const rankedHours = hours.slice().sort((a, b) => b.score - a.score || b.online - a.online);
+    const peakHour = rankedHours[0];
+    const nowHour = hours[srvNow.hour];
+
+    let bestWinStart = 12, bestWinScore = -1;
+    for (let h = 0; h < 24; h++) {
+      const sc = hours[h].score + hours[(h + 1) % 24].score + hours[(h + 2) % 24].score;
+      if (sc > bestWinScore) { bestWinScore = sc; bestWinStart = h; }
+    }
+    const winEnd = (bestWinStart + 3) % 24;
+    const winLabel = `${String(bestWinStart).padStart(2, "0")}:00–${String(winEnd).padStart(2, "0")}:00`;
+    const peakViewerLoc = formatViewerLocalTime(peakHour.label, todayIsoStr);
+
+    let americas = 0, euMena = 0, apac = 0;
+    for (const m of active) {
+      const off = parseUtcOffsetHrs(m.timezone);
+      if (off === null) continue;
+      if (off <= -3) americas++;
+      else if (off <= 4) euMena++;
+      else apac++;
+    }
+    $("#tzLiveClockLine").innerHTML = `Live Server Time: <strong style="color:var(--gold-bright);">${esc(srvNow.label)}</strong> · Your browser: <strong>${esc(formatViewerLocalTime(String(srvNow.hour).padStart(2, "0") + ":00", todayIsoStr))}</strong> · Click any bar to see who is awake`;
+    $("#tzRegionChips").innerHTML = `
+      <span class="pill-tag pill-info">🌎 Americas: ${americas}</span>
+      <span class="pill-tag pill-excused">🌍 EU / MENA: ${euMena}</span>
+      <span class="pill-tag pill-pass">🌏 Asia-Pacific: ${apac}</span>
+    `;
+
+    const tzMap = new Map();
+    const countryMap = new Map();
+    for (const m of active) {
+      if (m.timezone) {
+        const key = m.timezone.trim();
+        const rec = tzMap.get(key) || { tz: key, off: parseUtcOffsetHrs(key), members: [] };
+        rec.members.push(m);
+        tzMap.set(key, rec);
+      }
+      if (m.location) {
+        const key = m.location.trim();
+        const rec = countryMap.get(key) || { loc: key, clean: stripCountryFlag(key), members: [] };
+        rec.members.push(m);
+        countryMap.set(key, rec);
+      }
+    }
+
+    $("#tzStats").innerHTML = `
+      <div class="stat-card gold">
+        <div class="stat-label">Peak Server Hour</div>
+        <div class="stat-val">${esc(peakHour.label)} Server</div>
+        <div class="stat-sub">${peakHour.online}/${trackedCount} awake (${peakHour.pctOnline}%) · ${esc(peakViewerLoc || "")}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Best 3h Rally Window</div>
+        <div class="stat-val">${esc(winLabel)}</div>
+        <div class="stat-sub">Peak Prime + Daytime overlap</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Est. Awake Right Now</div>
+        <div class="stat-val up">${nowHour.online} <span style="font-size:14px;color:var(--muted);">/ ${trackedCount}</span></div>
+        <div class="stat-sub">🔥 ${nowHour.prime.length} Prime · ☀️ ${nowHour.awake.length} Daytime</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Global Footprint</div>
+        <div class="stat-val">${countryMap.size} <span style="font-size:14px;color:var(--muted);">countries</span></div>
+        <div class="stat-sub">${tzMap.size} timezones · ${trackedCount}/${active.length} tracked</div>
+      </div>
+    `;
+
+    if (state.selectedServerHour === null) state.selectedServerHour = peakHour.srvH;
+    const W = 940, H = 250, pad = { t: 22, r: 16, b: 44, l: 42 };
+    const plotW = W - pad.l - pad.r;
+    const plotH = H - pad.t - pad.b;
+    const maxY = Math.max(10, ...hours.map((h) => h.online));
+    const slotW = plotW / 24;
+    const barW = Math.max(14, slotW - 8);
+
+    let grid = "";
+    for (let g = 0; g <= 4; g++) {
+      const val = Math.round((maxY * g) / 4);
+      const y = pad.t + plotH - (val / maxY) * plotH;
+      grid += `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.13)"/>`;
+      grid += `<text x="${pad.l - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8ea0bc" font-size="10.5" font-family="JetBrains Mono, monospace">${val}</text>`;
+    }
+
+    const barsSvg = hours.map((h) => {
+      const x = pad.l + h.srvH * slotW + (slotW - barW) / 2;
+      const totalH = (h.online / maxY) * plotH;
+      const primeH = (h.prime.length / maxY) * plotH;
+      const awakeH = totalH - primeH;
+      const yTotal = pad.t + plotH - totalH;
+      const yPrime = pad.t + plotH - primeH;
+      const isNow = h.srvH === srvNow.hour;
+      const isSel = h.srvH === state.selectedServerHour;
+      const isPeak = h.srvH === peakHour.srvH;
+      const vLoc = formatViewerLocalTime(h.label, todayIsoStr);
+      const tip = `<strong>${h.label} Server</strong>${vLoc ? ` (${vLoc})` : ""}<br>🔥 Prime: <strong>${h.prime.length}</strong> · ☀️ Daytime: <strong>${h.awake.length}</strong><br>Total Awake: <strong>${h.online}/${trackedCount} (${h.pctOnline}%)</strong>`;
+      return `<g class="tz-bar-clickable" data-srv-hour="${h.srvH}" data-tip="${esc(tip)}">
+        ${isSel ? `<rect x="${(x - 3).toFixed(1)}" y="${pad.t}" width="${(barW + 6).toFixed(1)}" height="${plotH}" rx="5" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.55)" stroke-dasharray="3 2"/>` : ""}
+        ${awakeH > 0 ? `<rect x="${x.toFixed(1)}" y="${yTotal.toFixed(1)}" width="${barW.toFixed(1)}" height="${awakeH.toFixed(1)}" rx="3" fill="${isNow ? "#34d399" : "#38bdf8"}" fill-opacity="0.82"/>` : ""}
+        ${primeH > 0 ? `<rect x="${x.toFixed(1)}" y="${yPrime.toFixed(1)}" width="${barW.toFixed(1)}" height="${primeH.toFixed(1)}" rx="3" fill="#f0be49"/>` : ""}
+        ${isPeak ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(12, yTotal - 5).toFixed(1)}" text-anchor="middle" fill="#ffe599" font-size="10" font-weight="700" font-family="JetBrains Mono, monospace">★</text>` : ""}
+        ${isNow ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(pad.t - 6).toFixed(1)}" text-anchor="middle" fill="#34d399" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">NOW</text>` : ""}
+        <text x="${(x + barW / 2).toFixed(1)}" y="${H - 22}" text-anchor="middle" fill="${isNow ? "#34d399" : isSel ? "#fff" : "#8ea0bc"}" font-size="10" font-family="JetBrains Mono, monospace">${String(h.srvH).padStart(2, "0")}</text>
+        ${h.srvH === 12 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">T1</text>` : ""}
+        ${h.srvH === 18 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">T2</text>` : ""}
+      </g>`;
+    }).join("");
+
+    const chartEl = $("#tzHeatmapChart");
+    chartEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${grid}${barsSvg}</svg>`;
+    bindTooltip($("svg", chartEl));
+
+    const advisorHours = [
+      { h: peakHour.srvH, title: "★ Best Peak Hour", best: true },
+      { h: 12, title: "🚂 Train 1 (12:00)" },
+      { h: 14, title: "⚔️ Mid-Day (14:00)" },
+      { h: 16, title: "🔥 Overlap (16:00)" },
+      { h: 18, title: "🚂 Train 2 (18:00)" },
+      { h: 20, title: "🌙 Evening (20:00)" },
+    ].filter((item, idx, arr) => arr.findIndex((x) => x.h === item.h) === idx);
+
+    $("#tzEventAdvisor").innerHTML = advisorHours.map((item) => {
+      const ho = hours[item.h];
+      const vLoc = formatViewerLocalTime(ho.label, todayIsoStr);
+      const isSel = item.h === state.selectedServerHour;
+      return `<div class="tz-adv-card ${item.best ? "best" : ""} ${isSel ? "selected" : ""}" data-adv-hour="${item.h}">
+        <div class="tz-adv-head">${esc(item.title)}</div>
+        <div class="tz-adv-val">${ho.online}/${trackedCount} <span style="font-size:13px;color:var(--gold-bright);">(${ho.pctOnline}%)</span></div>
+        <div class="tz-adv-sub">🔥 ${ho.prime.length} Prime · ☀️ ${ho.awake.length} Day</div>
+        ${vLoc ? `<div class="tz-adv-sub mono" style="margin-top:2px;color:var(--cyan);">${esc(vLoc)}</div>` : ""}
+      </div>`;
+    }).join("");
+
+    renderTzHourDetail(hours[state.selectedServerHour], trackedCount);
+
+    chartEl.onclick = (e) => {
+      const g = e.target.closest("[data-srv-hour]");
+      if (!g) return;
+      state.selectedServerHour = Number(g.dataset.srvHour);
+      renderTimezonesTab();
+    };
+    $("#tzEventAdvisor").onclick = (e) => {
+      const c = e.target.closest("[data-adv-hour]");
+      if (!c) return;
+      state.selectedServerHour = Number(c.dataset.advHour);
+      renderTimezonesTab();
+    };
+
+    const tzRows = [...tzMap.values()].sort((a, b) => b.members.length - a.members.length || (a.off ?? 99) - (b.off ?? 99));
+    $("#tzBreakdownTable tbody").innerHTML = tzRows.map((r) => {
+      const pct = trackedCount ? ((r.members.length / trackedCount) * 100).toFixed(1) : "0";
+      const clock = formatLiveClockForOffset(r.off);
+      return `<tr>
+        <td><strong>${esc(r.tz)}</strong></td>
+        <td class="mono" style="color:var(--cyan);white-space:nowrap;">${esc(clock)}</td>
+        <td class="num"><strong>${r.members.length}</strong></td>
+        <td style="min-width:110px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div style="flex:1;height:7px;border-radius:99px;background:rgba(255,255,255,0.08);overflow:hidden;">
+              <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,var(--gold),var(--cyan));"></div>
+            </div>
+            <span class="mono muted" style="font-size:11.5px;">${pct}%</span>
+          </div>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="4" class="muted">No timezones recorded.</td></tr>`;
+
+    const countryRows = [...countryMap.values()].sort((a, b) => b.members.length - a.members.length || a.clean.localeCompare(b.clean));
+    $("#countryBreakdownTable tbody").innerHTML = countryRows.map((r) => {
+      const pct = active.length ? ((r.members.length / active.length) * 100).toFixed(1) : "0";
+      return `<tr class="clickable" data-zoom-country="${esc(r.clean.toLowerCase())}">
+        <td><strong>${esc(r.loc)}</strong></td>
+        <td class="num"><strong>${r.members.length}</strong></td>
+        <td style="min-width:110px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div style="flex:1;height:7px;border-radius:99px;background:rgba(255,255,255,0.08);overflow:hidden;">
+              <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,var(--cyan),#34d399);"></div>
+            </div>
+            <span class="mono muted" style="font-size:11.5px;">${pct}%</span>
+          </div>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="3" class="muted">No locations recorded.</td></tr>`;
+
+    try {
+      const L = await loadLeaflet();
+      const mapEl = $("#worldMap");
+      if (!worldMapInstance) {
+        worldMapInstance = L.map(mapEl, {
+          center: [26, 10],
+          zoom: 2,
+          minZoom: 2,
+          maxZoom: 8,
+          worldCopyJump: true,
+        });
+        L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+          attribution: "&copy; OpenStreetMap &copy; CARTO",
+          subdomains: "abcd",
+          maxZoom: 19,
+        }).addTo(worldMapInstance);
+      } else {
+        setTimeout(() => worldMapInstance && worldMapInstance.invalidateSize(), 80);
+      }
+
+      for (const mk of worldMapMarkers.values()) mk.remove();
+      worldMapMarkers.clear();
+
+      for (const r of countryRows) {
+        const key = r.clean.toLowerCase();
+        let coords = COUNTRY_COORDS[key];
+        if (!coords) {
+          const off = parseUtcOffsetHrs(r.members[0] && r.members[0].timezone);
+          if (off === null) continue;
+          coords = [25, Math.max(-165, Math.min(165, off * 15))];
+        }
+        const count = r.members.length;
+        const size = count >= 15 ? 40 : count >= 5 ? 32 : 24;
+        const cls = count >= 10 ? "" : count >= 3 ? "med" : "sm";
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="map-pin-label ${cls}" style="width:${size}px;height:${size}px;">${count}</div>`,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+        });
+        const sortedMembers = r.members.slice().sort((a, b) => b.powerNum - a.powerNum);
+        const popupHtml = `
+          <div style="min-width:200px;">
+            <div style="font-family:var(--font-display);font-weight:700;font-size:15px;color:#fde68a;margin-bottom:6px;">
+              ${esc(r.loc)} <span style="color:#94a3b8;font-size:12px;">(${count} commander${count > 1 ? "s" : ""})</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px;">
+              ${sortedMembers.map((m) => {
+                const off = parseUtcOffsetHrs(m.timezone);
+                const clk = formatLiveClockForOffset(off);
+                return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;cursor:pointer;" data-open-member="${esc(m.id)}">
+                  <span><strong>${esc(m.current_name)}</strong> <span style="color:#94a3b8;font-size:11px;">${esc(m.rankNorm)}</span></span>
+                  <span style="color:#7dd3fc;font-family:var(--font-mono);font-size:11px;white-space:nowrap;">${esc(clk)}</span>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>`;
+        const marker = L.marker(coords, { icon }).addTo(worldMapInstance).bindPopup(popupHtml);
+        worldMapMarkers.set(key, marker);
+      }
+
+      $("#countryBreakdownTable tbody").onclick = (e) => {
+        const tr = e.target.closest("[data-zoom-country]");
+        if (!tr || !worldMapInstance) return;
+        const mk = worldMapMarkers.get(tr.dataset.zoomCountry);
+        if (mk) {
+          worldMapInstance.flyTo(mk.getLatLng(), 5, { duration: 0.7 });
+          mk.openPopup();
+          $("#worldMap").scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      };
+
+      const resetBtn = $("#worldMapResetBtn");
+      if (resetBtn) {
+        resetBtn.onclick = () => worldMapInstance && worldMapInstance.flyTo([26, 10], 2, { duration: 0.6 });
+      }
+    } catch (err) {
+      $("#worldMap").innerHTML = `<p class="muted" style="padding:24px;text-align:center;">Interactive map unavailable offline (${esc(err.message)}). Full country &amp; timezone tables are shown below.</p>`;
+    }
+  }
+
   // ---------------- USERNAME-TIED WEB PUSH ----------------
 
   function b64urlToBytes(s) {
@@ -1886,7 +2328,8 @@
   // ---------------- NAVIGATION & WIRING ----------------
 
   function switchTab(tabName, updateHash = true) {
-    const valid = ["overview", "members", "vs", "donations", "events", "trains"];
+    if (tabName === "map") tabName = "timezones";
+    const valid = ["overview", "members", "vs", "donations", "events", "trains", "timezones"];
     if (!valid.includes(tabName)) tabName = "overview";
     state.tab = tabName;
     if (updateHash && location.hash.replace(/^#/, "").split("/")[0] !== tabName) {
@@ -1904,6 +2347,7 @@
     if (tabName === "donations") renderDonationsAndKills().catch((e) => showError(e.message));
     if (tabName === "events") renderEventsTab().catch((e) => showError(e.message));
     if (tabName === "trains") renderTrainsTab().catch((e) => showError(e.message));
+    if (tabName === "timezones") renderTimezonesTab().catch((e) => showError(e.message));
   }
 
   function applyHashRoute() {
