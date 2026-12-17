@@ -256,6 +256,37 @@ body {
   padding: 4px 10px; border-radius: 999px; white-space: nowrap;
 }
 
+.shoutout-ribbon {
+  max-width: 1240px; margin: 10px auto 0; padding: 0 24px;
+}
+.shoutout-ribbon-list {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.ribbon-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 16px; border-radius: 12px;
+  background: linear-gradient(95deg, rgba(240, 190, 73, 0.14), rgba(15, 23, 42, 0.78) 55%);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(240, 190, 73, 0.38);
+  border-left: 3px solid var(--gold-bright);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  font-size: 13.5px;
+}
+.ribbon-item.announcement {
+  background: linear-gradient(95deg, rgba(56, 189, 248, 0.14), rgba(15, 23, 42, 0.78) 55%);
+  border-color: rgba(56, 189, 248, 0.35);
+  border-left-color: var(--cyan);
+}
+.ribbon-item-main {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1;
+}
+.ribbon-who {
+  font-family: var(--font-display); font-weight: 700; color: var(--gold-bright); white-space: nowrap;
+}
+.ribbon-item.announcement .ribbon-who { color: var(--cyan); }
+.ribbon-msg { color: #f1f5f9; line-height: 1.35; }
+.ribbon-meta { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+
 /* ---------------- LAYOUT & HERO BENTO ---------------- */
 main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 72px; }
 

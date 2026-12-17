@@ -389,12 +389,13 @@
       const who = isAnn ? "📢 Announcement" : ("⭐ " + (c.Commander || "Alliance"));
       const badgeHtml = badge ? `<span class="pill-tag pill-info">${esc(badge.icon)} ${esc(badge.label)}</span>` : "";
       const meta = [c.Author ? "by " + c.Author : "", c.Created ? dateOnly(c.Created) : ""].filter(Boolean).join(" · ");
-      return `<div class="callout-card ${isAnn ? "announcement" : ""}">
-        <div class="callout-top">
-          <div class="callout-who">${esc(who)} ${badgeHtml}</div>
-          <div class="callout-meta">${esc(meta)}</div>
+      return `<div class="ribbon-item ${isAnn ? "announcement" : ""}">
+        <div class="ribbon-item-main">
+          <span class="ribbon-who">${esc(who)}</span>
+          ${badgeHtml}
+          <span class="ribbon-msg">${esc(c.Message)}</span>
         </div>
-        <p class="callout-msg">${esc(c.Message)}</p>
+        ${meta ? `<span class="ribbon-meta">${esc(meta)}</span>` : ""}
       </div>`;
     }).join("");
   }
