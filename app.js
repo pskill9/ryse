@@ -1824,6 +1824,11 @@
     const winEnd = (bestWinStart + 3) % 24;
     const winLabel = `${String(bestWinStart).padStart(2, "0")}:00–${String(winEnd).padStart(2, "0")}:00`;
     const peakViewerLoc = formatViewerLocalTime(peakHour.label, todayIsoStr);
+    const winStartLoc = formatViewerLocalTime(`${String(bestWinStart).padStart(2, "0")}:00`, todayIsoStr);
+    const winEndLoc = formatViewerLocalTime(`${String(winEnd).padStart(2, "0")}:00`, todayIsoStr);
+    const nowViewerExact = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    }).format(new Date());
 
     let americas = 0, euMena = 0, apac = 0;
     for (const m of active) {
@@ -1833,7 +1838,7 @@
       else if (off <= 4) euMena++;
       else apac++;
     }
-    $("#tzLiveClockLine").innerHTML = `Live Server Time: <strong style="color:var(--gold-bright);">${esc(srvNow.label)}</strong> · Your browser: <strong>${esc(formatViewerLocalTime(String(srvNow.hour).padStart(2, "0") + ":00", todayIsoStr))}</strong> · Click any bar to see who is awake`;
+    $("#tzLiveClockLine").innerHTML = `Live Server Time: <strong style="color:var(--gold-bright);">${esc(srvNow.label)}</strong> · Your browser: <strong style="color:var(--cyan);">${esc(nowViewerExact)}</strong> · Click any bar to see who is awake`;
     $("#tzRegionChips").innerHTML = `
       <span class="pill-tag pill-info">🌎 Americas: ${americas}</span>
       <span class="pill-tag pill-excused">🌍 EU / MENA: ${euMena}</span>
@@ -1861,17 +1866,17 @@
       <div class="stat-card gold">
         <div class="stat-label">Peak Server Hour</div>
         <div class="stat-val">${esc(peakHour.label)} Server</div>
-        <div class="stat-sub">${peakHour.online}/${trackedCount} awake (${peakHour.pctOnline}%) · ${esc(peakViewerLoc || "")}</div>
+        <div class="stat-sub">${peakHour.online}/${trackedCount} awake (${peakHour.pctOnline}%) · <strong style="color:var(--cyan);">${esc(peakViewerLoc || "")}</strong></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Best 3h Rally Window</div>
         <div class="stat-val">${esc(winLabel)}</div>
-        <div class="stat-sub">Peak Prime + Daytime overlap</div>
+        <div class="stat-sub"><strong style="color:var(--cyan);">${esc(winStartLoc)} → ${esc(winEndLoc)}</strong> · Peak overlap</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Est. Awake Right Now</div>
         <div class="stat-val up">${nowHour.online} <span style="font-size:14px;color:var(--muted);">/ ${trackedCount}</span></div>
-        <div class="stat-sub">🔥 ${nowHour.prime.length} Prime · ☀️ ${nowHour.awake.length} Daytime</div>
+        <div class="stat-sub">🔥 ${nowHour.prime.length} Prime · ☀️ ${nowHour.awake.length} Day · <strong style="color:var(--cyan);">${esc(nowViewerExact)}</strong></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Global Footprint</div>
