@@ -963,6 +963,15 @@
       }
 
       // Deduplicate players across overlapping screenshots (keep highest value or latest)
+      const normPos = (raw) => {
+        const s = String(raw || "").trim().toLowerCase();
+        if (s === "leader" || s === "alliance leader" || s === "r5") return "Leader";
+        if (s === "warlord") return "Warlord";
+        if (s === "recruiter") return "Recruiter";
+        if (s === "muse") return "Muse";
+        if (s === "butler") return "Butler";
+        return "";
+      };
       const dedup = new Map();
       for (const p of extracted) {
         const name = String(p.name || "").trim();
@@ -971,17 +980,21 @@
         const key = m ? ("id:" + m.id) : ("raw:" + normalizeKey(name));
         const val = String(p.value || "").trim();
         const prev = dedup.get(key);
+        const pos = normPos(p.position) || (prev ? prev.position : "") || (m && m.position ? normPos(m.position) : "");
         if (!prev || parseCompact(val) >= parseCompact(prev.value)) {
           dedup.set(key, {
-            raw: `${name} ${p.rank || ""} ${val}`.trim(),
+            raw: `${name} ${p.rank || ""} ${pos ? "[" + pos + "] " : ""}${val}`.trim(),
             extractedName: name,
             memberId: m ? m.id : "",
             memberName: m ? m.current_name : name,
             matched: !!m,
             rank: (p.rank || (m ? m.rank : "R3")).toUpperCase(),
+            position: pos,
             value: val,
             include: true,
           });
+        } else if (pos && !prev.position) {
+          prev.position = pos;
         }
       }
 
@@ -1068,6 +1081,8 @@
 
     state.ocrRows = parsed.map((p) => {
       const m = fuzzyMatchMember(p.name);
+      const posM = String(p.raw || "").match(/\b(Leader|Warlord|Recruiter|Muse|Butler)\b/i);
+      const pos = posM ? posM[1][0].toUpperCase() + posM[1].slice(1).toLowerCase() : (m && m.position ? m.position : "");
       return {
         raw: p.raw,
         extractedName: p.name,
@@ -1075,6 +1090,7 @@
         memberName: m ? m.current_name : p.name,
         matched: !!m,
         rank: p.rank || (m ? m.rank : "R3"),
+        position: pos,
         value: p.value,
         include: true,
       };
@@ -1091,12 +1107,24 @@
     renderOcrPreview(cat);
   }
 
+  const POSITION_OPTIONS = [
+    { val: "", label: "—" },
+    { val: "Leader", label: "👑 Leader" },
+    { val: "Warlord", label: "⚔️ Warlord" },
+    { val: "Recruiter", label: "📣 Recruiter" },
+    { val: "Muse", label: "🎵 Muse" },
+    { val: "Butler", label: "🎩 Butler" },
+  ];
+
   function renderOcrPreview(cat) {
     $("#ocrPreviewPanel").classList.remove("hidden");
     $("#ocrPreviewTitle").textContent = `Preview ${state.ocrRows.length} ${cat.toUpperCase()} Rows`;
     const memberOpts = `<option value="">+ Keep as new / raw name</option>` +
       state.members.slice().sort((a, b) => a.current_name.localeCompare(b.current_name))
         .map((m) => `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)})</option>`).join("");
+    const posOpts = (cur) => POSITION_OPTIONS.map((o) =>
+      `<option value="${esc(o.val)}" ${String(cur || "") === o.val ? "selected" : ""}>${esc(o.label)}</option>`
+    ).join("");
 
     $("#ocrPreviewTable tbody").innerHTML = state.ocrRows.map((r, i) => `
       <tr data-ocr-idx="${i}">
@@ -1106,6 +1134,7 @@
           ${r.matched ? `<span class="pill-tag pill-pass">Matched</span>` : `<span class="pill-tag pill-excused">New</span>`}
         </td>
         <td><input type="text" class="ocr-rank-in" value="${esc(r.rank)}" style="width:54px;"></td>
+        <td>${cat === "members" ? `<select class="ocr-pos-sel" style="width:128px;">${posOpts(r.position)}</select>` : `<span class="muted">—</span>`}</td>
         <td class="num"><input type="text" class="ocr-val-in" value="${esc(r.value)}" style="width:120px;text-align:right;"></td>
         <td><input type="checkbox" class="ocr-inc-in" ${r.include ? "checked" : ""}></td>
       </tr>`).join("");
@@ -1120,6 +1149,8 @@
         state.ocrRows[idx].memberName = m ? m.current_name : state.ocrRows[idx].extractedName;
       };
       $(".ocr-rank-in", tr).oninput = (e) => { state.ocrRows[idx].rank = e.target.value.trim().toUpperCase(); };
+      const posSel = $(".ocr-pos-sel", tr);
+      if (posSel) posSel.onchange = (e) => { state.ocrRows[idx].position = e.target.value; };
       $(".ocr-val-in", tr).oninput = (e) => { state.ocrRows[idx].value = e.target.value.trim(); };
       $(".ocr-inc-in", tr).onchange = (e) => { state.ocrRows[idx].include = e.target.checked; };
     });
@@ -1139,7 +1170,14 @@
       if (cat === "members") {
         res = await apiPost({
           action: "sync_members", secret: state.secret, date,
-          members: rows.map((r) => ({ id: r.memberId, name: r.memberName, rank: r.rank || "R3", power_level: r.value, status: "active" })),
+          members: rows.map((r) => ({
+            id: r.memberId,
+            name: r.memberName,
+            rank: r.rank || "R3",
+            position: r.position || "",
+            power_level: r.value,
+            status: "active",
+          })),
         });
       } else if (cat === "kills") {
         res = await apiPost({
@@ -1256,7 +1294,7 @@
   function renderMassEditTable() {
     const q = normalizeKey($("#adminRosterSearch").value);
     const list = state.members
-      .filter((m) => !q || normalizeKey([m.current_name, m.location, m.timezone, m.notes].filter(Boolean).join(" ")).includes(q))
+      .filter((m) => !q || normalizeKey([m.current_name, m.position, m.location, m.timezone, m.notes].filter(Boolean).join(" ")).includes(q))
       .sort((a, b) => {
         const sa = String(a.status).toLowerCase() === "active" ? 0 : 1;
         const sb = String(b.status).toLowerCase() === "active" ? 0 : 1;
@@ -1270,6 +1308,11 @@
         <td>
           <select data-field="rank">
             ${["R5", "R4", "R3", "R2", "R1"].map((r) => `<option ${m.rank === r ? "selected" : ""}>${r}</option>`).join("")}
+          </select>
+        </td>
+        <td>
+          <select data-field="position" style="width:128px;">
+            ${POSITION_OPTIONS.map((o) => `<option value="${esc(o.val)}" ${String(m.position || "") === o.val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
           </select>
         </td>
         <td>
@@ -1314,19 +1357,23 @@
       .sort((a, b) => a.current_name.localeCompare(b.current_name));
     const saved = loadRestOfficers();
     const ids = [
-      { sel: "#offWarlord", key: "warlord", idx: 0 },
-      { sel: "#offRecruiter", key: "recruiter", idx: 1 },
-      { sel: "#offMuse", key: "muse", idx: 2 },
-      { sel: "#offButler", key: "butler", idx: 3 },
+      { sel: "#offWarlord", key: "warlord", pos: "Warlord", idx: 0 },
+      { sel: "#offRecruiter", key: "recruiter", pos: "Recruiter", idx: 1 },
+      { sel: "#offMuse", key: "muse", pos: "Muse", idx: 2 },
+      { sel: "#offButler", key: "butler", pos: "Butler", idx: 3 },
     ];
     const opts = activeR4s.map((m) =>
-      `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)}${m.timezone ? " · " + esc(m.timezone) : ""})</option>`
+      `<option value="${esc(m.id)}">${esc(m.current_name)} (${esc(m.rank)}${m.position ? " · " + esc(m.position) : ""}${m.timezone ? " · " + esc(m.timezone) : ""})</option>`
     ).join("");
     for (const item of ids) {
       const el = $(item.sel);
       if (!el) continue;
       el.innerHTML = `<option value="">— Auto R4 —</option>` + opts;
-      if (saved[item.key] && activeR4s.some((m) => String(m.id) === String(saved[item.key]))) {
+      // Priority 1: Member with matching `position` synced from Members screenshot!
+      const byPos = activeR4s.find((m) => String(m.position || "").toLowerCase() === item.pos.toLowerCase());
+      if (byPos) {
+        el.value = byPos.id;
+      } else if (saved[item.key] && activeR4s.some((m) => String(m.id) === String(saved[item.key]))) {
         el.value = saved[item.key];
       } else if (activeR4s[item.idx]) {
         el.value = activeR4s[item.idx].id;
@@ -1983,7 +2030,7 @@
       }
     };
     $("#exportCsvBtn").onclick = () => {
-      const cols = ["current_name", "rank", "status", "location", "timezone", "notes", "power_level", "current_total_hero_power", "current_kills", "join_date"];
+      const cols = ["current_name", "rank", "position", "status", "location", "timezone", "notes", "power_level", "current_total_hero_power", "current_kills", "join_date"];
       const csv = [cols.join(","), ...state.members.map((m) => cols.map((c) => `"${String(m[c] || "").replace(/"/g, '""')}"`).join(","))].join("\n");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));

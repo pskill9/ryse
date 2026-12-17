@@ -101,6 +101,28 @@
     return String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
   }
 
+  const POSITION_META = {
+    leader: { label: "Leader", icon: "👑", cls: "pos-leader", cardCls: "pos-card-leader" },
+    warlord: { label: "Warlord", icon: "⚔️", cls: "pos-warlord", cardCls: "pos-card-warlord" },
+    recruiter: { label: "Recruiter", icon: "📣", cls: "pos-recruiter", cardCls: "pos-card-recruiter" },
+    muse: { label: "Muse", icon: "🎵", cls: "pos-muse", cardCls: "pos-card-muse" },
+    butler: { label: "Butler", icon: "🎩", cls: "pos-butler", cardCls: "pos-card-butler" },
+  };
+
+  function resolvePositionKey(member) {
+    const raw = String((member && member.position) || "").trim().toLowerCase();
+    if (POSITION_META[raw]) return raw;
+    if (member && String(member.rankNorm || member.rank || "").toUpperCase() === "R5") return "leader";
+    return "";
+  }
+
+  function posBadgeHtml(member) {
+    const key = resolvePositionKey(member);
+    if (!key) return "";
+    const meta = POSITION_META[key];
+    return `<span class="pos-badge ${meta.cls}">${meta.icon} ${meta.label}</span>`;
+  }
+
   function rankOrder(r) {
     return { R5: 5, R4: 4, R3: 3, R2: 2, R1: 1 }[String(r || "").toUpperCase()] || 0;
   }
@@ -599,6 +621,37 @@
 
     renderAllianceChart();
 
+    // Alliance Command (R5 Leader + Warlord / Recruiter / Muse / Butler)
+    const seatOrder = ["leader", "warlord", "recruiter", "muse", "butler"];
+    const seatCards = [];
+    for (const seat of seatOrder) {
+      const m = active.find((x) => resolvePositionKey(x) === seat);
+      if (!m) continue;
+      const meta = POSITION_META[seat];
+      seatCards.push(`
+        <div class="leader-card ${meta.cardCls}" data-open-member="${esc(m.id)}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:10px;">
+            <span class="pos-badge ${meta.cls}">${meta.icon} ${meta.label}</span>
+            <span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span>
+          </div>
+          <div class="cmd-cell" style="margin-bottom:6px;">
+            ${avatarHtml(m.current_name)}
+            <strong style="font-size:15.5px;color:#fff;">${esc(m.current_name)}</strong>
+          </div>
+          <div class="hint" style="margin:0;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <span>⚡ ${fmtCompact(m.powerNum)}</span>
+            <span>${esc(m.timezone || m.location || "")}</span>
+          </div>
+        </div>`);
+    }
+    const leadSec = $("#leadershipSection");
+    if (seatCards.length) {
+      leadSec.classList.remove("hidden");
+      $("#leadershipGrid").innerHTML = seatCards.join("");
+    } else {
+      leadSec.classList.add("hidden");
+    }
+
     // Highlights
     renderBarList("#topVsList", (state.latestSummary.vsByMember || []).slice().sort((a, b) => b.total - a.total).slice(0, 7)
       .map((x) => ({ name: x.member_name, id: x.member_id, val: x.total, label: fmtCompact(x.total), cls: "gold" })));
@@ -725,7 +778,7 @@
       if (state.rosterStatus !== "all" && m.statusNorm !== state.rosterStatus) return false;
       if (state.rosterRank !== "all" && m.rankNorm !== state.rosterRank) return false;
       if (q) {
-        const hay = normalizeKey([m.current_name, m.location, m.timezone, m.notes].filter(Boolean).join(" "));
+        const hay = normalizeKey([m.current_name, m.position, m.location, m.timezone, m.notes].filter(Boolean).join(" "));
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -755,7 +808,7 @@
       return `
       <tr class="clickable" data-open-member="${esc(m.id)}"${noteTip}>
         <td class="num muted">${idx + 1}</td>
-        <td><span class="cmd-cell">${avatarHtml(m.current_name)}<span><strong>${esc(m.current_name)}</strong>${activeVac ? ` <span class="pill-tag pill-excused" title="Exempt ${esc(dateOnly(activeVac.start_date))} → ${esc(dateOnly(activeVac.end_date))}: ${esc(activeVac.reason || "Vacation")}">🏖️ Away</span>` : ""}${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</span></span></td>
+        <td><span class="cmd-cell">${avatarHtml(m.current_name)}<span><strong>${esc(m.current_name)}</strong>${posBadgeHtml(m) ? " " + posBadgeHtml(m) : ""}${activeVac ? ` <span class="pill-tag pill-excused" title="Exempt ${esc(dateOnly(activeVac.start_date))} → ${esc(dateOnly(activeVac.end_date))}: ${esc(activeVac.reason || "Vacation")}">🏖️ Away</span>` : ""}${m.notes ? ` <span title="${esc(m.notes)}" style="opacity:0.75;font-size:12px;">📝</span>` : ""}${m.statusNorm !== "active" ? ` <span class="pill-tag pill-fail">${esc(m.statusNorm)}</span>` : ""}</span></span></td>
         <td><span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span></td>
         <td class="muted" style="font-size:12.5px;white-space:nowrap;">${locTz ? esc(locTz) : "—"}</td>
         <td class="num">${fmtCompact(m.powerNum)}</td>
@@ -809,6 +862,7 @@
           <div>
             <h3 style="margin:0;font-family:var(--font-display);font-size:21px;color:#fff;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               ${esc(m.current_name)} <span class="rank-badge rank-${esc(m.rankNorm)}">${esc(m.rankNorm)}</span>
+              ${posBadgeHtml(m)}
               ${activeDosVac ? `<span class="pill-tag pill-excused">🏖️ On Vacation until ${esc(dateOnly(activeDosVac.end_date || activeDosVac.start_date))}</span>` : ""}
             </h3>
             <p class="hint" style="margin:5px 0 0;">

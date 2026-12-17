@@ -516,6 +516,32 @@ table.data-table tr:last-child td { border-bottom: none; }
 .rank-R2 { background: rgba(52, 211, 153, 0.15); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.32); }
 .rank-R1 { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.25); }
 
+/* Alliance Officer Position Badges & Leadership Strip */
+.pos-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+}
+.pos-leader { background: rgba(240, 190, 73, 0.22); color: #fde68a; border: 1px solid rgba(240, 190, 73, 0.55); box-shadow: 0 0 12px rgba(240, 190, 73, 0.18); }
+.pos-warlord { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.55); box-shadow: 0 0 12px rgba(239, 68, 68, 0.18); }
+.pos-recruiter { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); box-shadow: 0 0 12px rgba(56, 189, 248, 0.16); }
+.pos-muse { background: rgba(168, 85, 247, 0.22); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); box-shadow: 0 0 12px rgba(168, 85, 247, 0.18); }
+.pos-butler { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.5); box-shadow: 0 0 12px rgba(16, 185, 129, 0.16); }
+
+.leadership-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.leader-card {
+  background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px 16px; cursor: pointer; transition: transform 0.16s ease, border-color 0.16s ease;
+  box-shadow: var(--shadow-sm);
+}
+.leader-card:hover { transform: translateY(-2px); border-color: var(--border-gold); }
+.leader-card.pos-card-leader { border-color: rgba(240, 190, 73, 0.45); background: radial-gradient(220px 100px at 100% 0%, rgba(240, 190, 73, 0.14), transparent 70%), var(--glass); }
+.leader-card.pos-card-warlord { border-color: rgba(248, 113, 113, 0.4); background: radial-gradient(220px 100px at 100% 0%, rgba(239, 68, 68, 0.12), transparent 70%), var(--glass); }
+.leader-card.pos-card-recruiter { border-color: rgba(56, 189, 248, 0.38); background: radial-gradient(220px 100px at 100% 0%, rgba(56, 189, 248, 0.12), transparent 70%), var(--glass); }
+.leader-card.pos-card-muse { border-color: rgba(192, 132, 252, 0.4); background: radial-gradient(220px 100px at 100% 0%, rgba(168, 85, 247, 0.12), transparent 70%), var(--glass); }
+.leader-card.pos-card-butler { border-color: rgba(52, 211, 153, 0.38); background: radial-gradient(220px 100px at 100% 0%, rgba(16, 185, 129, 0.12), transparent 70%), var(--glass); }
+
 .pill-tag {
   display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
   font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;

@@ -1689,7 +1689,7 @@ function ocrExtract(ss, params) {
 
   var category = String(params.category || 'members').toLowerCase();
   var promptMap = {
-    members: 'Extract every Last War: Survival alliance member visible in these screenshots. Return JSON {"entries":[{"name":"exact player name including non-Latin/emoji characters","rank":"R1|R2|R3|R4|R5 or empty","value":"exact power string like 151.7M or 1.2B"}]}. Ignore headers/UI chrome. Deduplicate identical players across overlapping screenshots.',
+    members: 'Extract every Last War: Survival alliance member visible in these screenshots. Return JSON {"entries":[{"name":"exact player name including non-Latin/emoji characters","rank":"R1|R2|R3|R4|R5 or empty","position":"Leader|Warlord|Recruiter|Muse|Butler or empty","value":"exact power string like 151.7M or 1.2B"}]}. Look carefully for officer title badges shown on R5/R4 cards (Leader, Warlord, Recruiter, Muse, Butler) and set position to that exact title (empty string for regular members). Ignore headers/UI chrome. Deduplicate identical players across overlapping screenshots.',
     kills: 'Extract every player and their cumulative kill count from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"R1-R5 if shown else empty","value":"numeric kill count as string, digits only"}]}. Deduplicate overlapping screenshots.',
     thp: 'Extract every [RYsE] player and their Total Hero Power (THP) from these Last War screenshots. If alliance tags are shown, ONLY include [RYsE] players. Return JSON {"entries":[{"name":"exact player name without [RYsE] tag","rank":"","value":"exact THP string like 82.4M or numeric value"}]}. Deduplicate overlapping screenshots.',
     vs: 'Extract every player and their VS Duel score from these Last War screenshots. Return JSON {"entries":[{"name":"exact player name","rank":"","value":"exact score string or digits"}]}. Deduplicate overlapping screenshots.',
@@ -1746,6 +1746,7 @@ function ocrExtract(ss, params) {
           properties: {
             name: { type: 'STRING' },
             rank: { type: 'STRING' },
+            position: { type: 'STRING' },
             value: { type: 'STRING' }
           },
           required: ['name', 'value']
@@ -1846,6 +1847,17 @@ function ocrExtract(ss, params) {
 // HIGH-LEVEL PHONE OCR / ASHED-COMPATIBLE SYNC APIS
 // ============================================================
 
+function normalizeMemberPosition(raw) {
+  var s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'leader' || s === 'alliance leader' || s === 'r5') return 'Leader';
+  if (s === 'warlord') return 'Warlord';
+  if (s === 'recruiter') return 'Recruiter';
+  if (s === 'muse') return 'Muse';
+  if (s === 'butler') return 'Butler';
+  return '';
+}
+
 function syncMembers(ss, params) {
   if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
   var date = extractDateOnly(params.date) || todayIso(ss);
@@ -1862,6 +1874,7 @@ function syncMembers(ss, params) {
   var memberUpserts = [];
   var powerSnapshots = [];
   var seenIds = {};
+  var assignedPositions = {}; // position -> memberId (unique officer seats)
 
   for (var j = 0; j < incoming.length; j++) {
     var item = incoming[j] || {};
@@ -1888,6 +1901,13 @@ function syncMembers(ss, params) {
     if (item.timezone !== undefined) rec.timezone = String(item.timezone);
     if (item.notes !== undefined) rec.notes = String(item.notes);
     if (item.profession !== undefined) rec.profession = String(item.profession);
+    if (item.position !== undefined) {
+      rec.position = normalizeMemberPosition(item.position);
+      if (rec.position) assignedPositions[rec.position] = id;
+    } else if (String(rec.rank).toUpperCase() === 'R5' && (!match || !match.position)) {
+      rec.position = 'Leader';
+      assignedPositions['Leader'] = id;
+    }
     if (!match) rec.join_date = date;
 
     memberUpserts.push(rec);
@@ -1901,6 +1921,17 @@ function syncMembers(ss, params) {
         power_level: rec.power_level,
         member_id: id
       });
+    }
+  }
+
+  // If a unique officer position (Leader/Warlord/Recruiter/Muse/Butler) moved to a new member,
+  // clear it from any previous holder not already updated in this sync.
+  for (var k = 0; k < existing.length; k++) {
+    var ex = existing[k];
+    var exId = String(ex.id || '');
+    var exPos = normalizeMemberPosition(ex.position);
+    if (exPos && assignedPositions[exPos] && assignedPositions[exPos] !== exId && !seenIds[exId]) {
+      memberUpserts.push({ id: exId, position: '' });
     }
   }
 

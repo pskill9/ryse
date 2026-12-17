@@ -136,5 +136,5 @@ window.ALLIANCE_CONFIG = {
     join: "Want to join [RYsE]? Contact R5 or any R4 on Server 2254 — active daily commanders welcome.",
   },
 
-  footerMotto: "Server 2254 · [RYsE] Rise of Dominion · Fight Together, Rise Together",
+  footerMotto: "Server 2254 · [RYsE] Rise of Dominion · Together, we RYsE!",
 };
