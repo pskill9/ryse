@@ -470,6 +470,18 @@
 
       <div class="stat-row" id="tzStats"></div>
 
+      <!-- Interactive Global Member Map -->
+      <div class="panel" style="margin-bottom:18px;">
+        <div class="panel-head">
+          <div>
+            <h3 style="margin:0;">🗺️ Global RYsE Member Map</h3>
+            <p class="hint" style="margin:4px 0 0;">Click any glowing country marker to view commanders, timezones &amp; live local clocks</p>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="worldMapResetBtn">Reset Map View</button>
+        </div>
+        <div id="worldMap" class="world-map"></div>
+      </div>
+
       <!-- 24-Hour Server Time Online Heatmap -->
       <div class="panel" style="margin-bottom:18px;">
         <div class="panel-head">
@@ -486,18 +498,6 @@
         <div class="chart" id="tzHeatmapChart"></div>
         <div class="tz-advisor-grid" id="tzEventAdvisor" style="margin-top:14px;"></div>
         <div class="tz-hour-detail hidden" id="tzHourDetail"></div>
-      </div>
-
-      <!-- Interactive Global Member Map -->
-      <div class="panel" style="margin-bottom:18px;">
-        <div class="panel-head">
-          <div>
-            <h3 style="margin:0;">🗺️ Global RYsE Member Map</h3>
-            <p class="hint" style="margin:4px 0 0;">Click any glowing country marker to view commanders, timezones &amp; live local clocks</p>
-          </div>
-          <button type="button" class="btn-ghost btn-sm" id="worldMapResetBtn">Reset Map View</button>
-        </div>
-        <div id="worldMap" class="world-map"></div>
       </div>
 
       <!-- Timezone & Country Breakdown Tables -->
