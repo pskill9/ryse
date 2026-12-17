@@ -1728,27 +1728,21 @@
     const hours = [];
     for (let srvH = 0; srvH < 24; srvH++) {
       const utcH = (srvH + 2) % 24;
-      const prime = [];
       const awake = [];
       const sleeping = [];
       for (const { m, off } of tracked) {
         const locH = ((utcH + off) % 24 + 24) % 24;
-        if (locH >= 17 && locH < 23) prime.push({ m, off, locH });
-        else if (locH >= 8 && locH < 17) awake.push({ m, off, locH });
+        if (locH >= 8 && locH < 23) awake.push({ m, off, locH });
         else sleeping.push({ m, off, locH });
       }
-      const online = prime.length + awake.length;
-      const score = prime.length * 1.0 + awake.length * 0.65;
+      const online = awake.length;
       hours.push({
         srvH,
         label: `${String(srvH).padStart(2, "0")}:00`,
-        prime,
         awake,
         sleeping,
         online,
-        score,
         pctOnline: tracked.length ? Math.round((online / tracked.length) * 100) : 0,
-        pctPrime: tracked.length ? Math.round((prime.length / tracked.length) * 100) : 0,
       });
     }
     return { trackedCount: tracked.length, hours };
@@ -1796,13 +1790,12 @@
           ${viewerLoc ? `<span class="pill-tag pill-info" style="margin-left:8px;">Your time: ${esc(viewerLoc)}</span>` : ""}
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <span class="pill-tag pill-excused">🔥 Prime: ${hourObj.prime.length}</span>
-          <span class="pill-tag pill-info">☀️ Daytime: ${hourObj.awake.length}</span>
-          <span class="pill-tag pill-pass">Total Awake: ${hourObj.online}/${totalTracked} (${hourObj.pctOnline}%)</span>
+          <span class="pill-tag pill-pass">☀️ Awake: ${hourObj.awake.length}/${totalTracked} (${hourObj.pctOnline}%)</span>
+          <span class="pill-tag pill-info">🌙 Sleeping: ${hourObj.sleeping.length}</span>
         </div>
       </div>
-      ${hourObj.prime.length ? `<div style="margin-bottom:10px;"><div class="hint" style="margin:0 0 6px;color:var(--gold-bright);">🔥 In Evening Prime Time (17:00–23:00 local) — ${hourObj.prime.length}</div><div class="chips" style="margin:0;">${hourObj.prime.map(fmtChip).join("")}</div></div>` : ""}
-      ${hourObj.awake.length ? `<div><div class="hint" style="margin:0 0 6px;color:var(--cyan);">☀️ Awake Daytime (08:00–17:00 local) — ${hourObj.awake.length}</div><div class="chips" style="margin:0;">${hourObj.awake.map(fmtChip).join("")}</div></div>` : ""}
+      ${hourObj.awake.length ? `<div style="margin-bottom:10px;"><div class="hint" style="margin:0 0 6px;color:var(--gold-bright);">☀️ Awake (08:00–23:00 local) — ${hourObj.awake.length}</div><div class="chips" style="margin:0;">${hourObj.awake.map(fmtChip).join("")}</div></div>` : ""}
+      ${hourObj.sleeping.length ? `<div><div class="hint" style="margin:0 0 6px;color:var(--muted);">🌙 Sleeping (23:00–08:00 local) — ${hourObj.sleeping.length}</div><div class="chips" style="margin:0;">${hourObj.sleeping.map(fmtChip).join("")}</div></div>` : ""}
     `;
   }
 
@@ -1812,14 +1805,15 @@
     const { trackedCount, hours } = computeHourlyServerActivity(active);
     const todayIsoStr = new Date().toISOString().slice(0, 10);
 
-    const rankedHours = hours.slice().sort((a, b) => b.score - a.score || b.online - a.online);
+    const rankedHours = hours.slice().sort((a, b) => b.online - a.online || a.srvH - b.srvH);
     const peakHour = rankedHours[0];
+    const peakCount = peakHour.online;
     const nowHour = hours[srvNow.hour];
 
-    let bestWinStart = 12, bestWinScore = -1;
+    let bestWinStart = 12, bestWinTotal = -1;
     for (let h = 0; h < 24; h++) {
-      const sc = hours[h].score + hours[(h + 1) % 24].score + hours[(h + 2) % 24].score;
-      if (sc > bestWinScore) { bestWinScore = sc; bestWinStart = h; }
+      const sc = hours[h].online + hours[(h + 1) % 24].online + hours[(h + 2) % 24].online;
+      if (sc > bestWinTotal) { bestWinTotal = sc; bestWinStart = h; }
     }
     const winEnd = (bestWinStart + 3) % 24;
     const winLabel = `${String(bestWinStart).padStart(2, "0")}:00–${String(winEnd).padStart(2, "0")}:00`;
@@ -1871,12 +1865,12 @@
       <div class="stat-card">
         <div class="stat-label">Best 3h Rally Window</div>
         <div class="stat-val">${esc(winLabel)}</div>
-        <div class="stat-sub"><strong style="color:var(--cyan);">${esc(winStartLoc)} → ${esc(winEndLoc)}</strong> · Peak overlap</div>
+        <div class="stat-sub"><strong style="color:var(--cyan);">${esc(winStartLoc)} → ${esc(winEndLoc)}</strong> · Most awake</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Est. Awake Right Now</div>
+        <div class="stat-label">Awake Right Now</div>
         <div class="stat-val up">${nowHour.online} <span style="font-size:14px;color:var(--muted);">/ ${trackedCount}</span></div>
-        <div class="stat-sub">🔥 ${nowHour.prime.length} Prime · ☀️ ${nowHour.awake.length} Day · <strong style="color:var(--cyan);">${esc(nowViewerExact)}</strong></div>
+        <div class="stat-sub">☀️ ${nowHour.awake.length} Awake · 🌙 ${nowHour.sleeping.length} Sleeping · <strong style="color:var(--cyan);">${esc(nowViewerExact)}</strong></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Global Footprint</div>
@@ -1904,19 +1898,16 @@
     const barsSvg = hours.map((h) => {
       const x = pad.l + h.srvH * slotW + (slotW - barW) / 2;
       const totalH = (h.online / maxY) * plotH;
-      const primeH = (h.prime.length / maxY) * plotH;
-      const awakeH = totalH - primeH;
       const yTotal = pad.t + plotH - totalH;
-      const yPrime = pad.t + plotH - primeH;
       const isNow = h.srvH === srvNow.hour;
       const isSel = h.srvH === state.selectedServerHour;
-      const isPeak = h.srvH === peakHour.srvH;
+      const isPeak = h.online === peakCount;
+      const barFill = isNow ? "#34d399" : isPeak ? "#f0be49" : "#38bdf8";
       const vLoc = formatViewerLocalTime(h.label, todayIsoStr);
-      const tip = `<strong>${h.label} Server</strong>${vLoc ? ` (${vLoc})` : ""}<br>🔥 Prime: <strong>${h.prime.length}</strong> · ☀️ Daytime: <strong>${h.awake.length}</strong><br>Total Awake: <strong>${h.online}/${trackedCount} (${h.pctOnline}%)</strong>`;
+      const tip = `<strong>${h.label} Server</strong>${vLoc ? ` (${vLoc})` : ""}<br>☀️ Awake: <strong>${h.awake.length}/${trackedCount} (${h.pctOnline}%)</strong><br>🌙 Sleeping: <strong>${h.sleeping.length}</strong>`;
       return `<g class="tz-bar-clickable" data-srv-hour="${h.srvH}" data-tip="${esc(tip)}">
         ${isSel ? `<rect x="${(x - 3).toFixed(1)}" y="${pad.t}" width="${(barW + 6).toFixed(1)}" height="${plotH}" rx="5" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.55)" stroke-dasharray="3 2"/>` : ""}
-        ${awakeH > 0 ? `<rect x="${x.toFixed(1)}" y="${yTotal.toFixed(1)}" width="${barW.toFixed(1)}" height="${awakeH.toFixed(1)}" rx="3" fill="${isNow ? "#34d399" : "#38bdf8"}" fill-opacity="0.82"/>` : ""}
-        ${primeH > 0 ? `<rect x="${x.toFixed(1)}" y="${yPrime.toFixed(1)}" width="${barW.toFixed(1)}" height="${primeH.toFixed(1)}" rx="3" fill="#f0be49"/>` : ""}
+        ${totalH > 0 ? `<rect x="${x.toFixed(1)}" y="${yTotal.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" rx="3" fill="${barFill}" fill-opacity="0.88"/>` : ""}
         ${isPeak ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(12, yTotal - 5).toFixed(1)}" text-anchor="middle" fill="#ffe599" font-size="10" font-weight="700" font-family="JetBrains Mono, monospace">★</text>` : ""}
         ${isNow ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(pad.t - 6).toFixed(1)}" text-anchor="middle" fill="#34d399" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">NOW</text>` : ""}
         <text x="${(x + barW / 2).toFixed(1)}" y="${H - 22}" text-anchor="middle" fill="${isNow ? "#34d399" : isSel ? "#fff" : "#8ea0bc"}" font-size="10" font-family="JetBrains Mono, monospace">${String(h.srvH).padStart(2, "0")}</text>
@@ -1945,7 +1936,7 @@
       return `<div class="tz-adv-card ${item.best ? "best" : ""} ${isSel ? "selected" : ""}" data-adv-hour="${item.h}">
         <div class="tz-adv-head">${esc(item.title)}</div>
         <div class="tz-adv-val">${ho.online}/${trackedCount} <span style="font-size:13px;color:var(--gold-bright);">(${ho.pctOnline}%)</span></div>
-        <div class="tz-adv-sub">🔥 ${ho.prime.length} Prime · ☀️ ${ho.awake.length} Day</div>
+        <div class="tz-adv-sub">☀️ ${ho.awake.length} Awake · 🌙 ${ho.sleeping.length} Sleeping</div>
         ${vLoc ? `<div class="tz-adv-sub mono" style="margin-top:2px;color:var(--cyan);">${esc(vLoc)}</div>` : ""}
       </div>`;
     }).join("");
