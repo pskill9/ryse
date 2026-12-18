@@ -362,7 +362,7 @@
 
     if (isIosLike() && !isInstalled()) {
       badge.textContent = "iOS Install Required";
-      body.innerHTML = "On iPhone/iPad, tap <strong>Share → Add to Home Screen</strong>, open RYsE HQ from your Home Screen, then come back here to enable push notifications.";
+      body.innerHTML = "On iPhone/iPad (iOS 16.4+ Safari), tap <strong>Share → Add to Home Screen → Add</strong>, open the <strong>RYsE HQ</strong> icon from your Home Screen, then sign in at <strong>My Profile</strong> to enable push notifications.";
       btn.classList.add("hidden");
       return;
     }

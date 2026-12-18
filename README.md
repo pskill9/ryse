@@ -3,8 +3,10 @@
 Alliance Headquarters & Admin Console for **[RYsE] Rise of Dominion** (Last War: Survival · Server 2254).
 Static zero-build-step site hosted on GitHub Pages backed by Google Sheets + Google Apps Script + Web Push.
 
-- **Public HQ:** `index.html` — Situation Board, Alliance Power Trajectory + Projection, Shoutouts & Live Alerts, Roster & Commander Dossier, Compare Commanders, Tier Breakdown, VS Performance, Donations & Kills, Marshall's Guard / Desert Storm / Zombie Siege, Train Schedules, Hive Map Viewer, Weekly Reports, and **Username-Tied Push Notifications**.
-- **Admin Console:** `admin.html` — Password-protected (server-side `ADMIN_SECRET`), Quick Alerts, Shoutouts & Targeted Push Composer, **Push Subscriber Manager (Unlink / Delete / Prune Former / Direct Ping)**, **Phone OCR Smart Paste & Import**, Roster Mass Edit, Unmatched Names, Waiting List, Train Builder, Hive Map Editor, Violations, Excused Records, Hall of Fame, and Admin Audit Log.
+- **Public HQ:** `index.html` — Situation Board, Alliance Power Trajectory + Projection, Shoutouts & Live Alerts, Roster & Commander Dossier, Global Timezones Map, Compare Commanders, Tier Breakdown, VS Performance, Donations & Kills, Alliance Star Weekly Awards, Marshall's Guard / Desert Storm / Zombie Siege, 2-Trains/Day Schedules, Hive Map Viewer, and Weekly Reports.
+- **Member Profile Portal:** `portal.html` — Self-service Join Code + personal PIN sign-in where members pick their Profile Avatar, edit Country / Time Zone / Profession / Bio, view R4/R5-approved Vacations, and enable/manage authenticated **Web Push Notifications** (locked to signed-in member accounts).
+- **Features & How-To Guide:** `features.html` — Step-by-step How to Use guides for Regular Members (Android, iPhone/iPad & Desktop) and R4/R5 Admins, plus full feature & API reference.
+- **Admin Console:** `admin.html` — Password-protected (server-side `ADMIN_SECRET`), Quick Alerts, Shoutouts & Targeted Push Composer, **Push Subscriber Manager (Unlink / Delete / Prune Former / Direct Ping)**, Member Portal Access (Join Code & 1-click PIN Reset Links), **Screenshot AI OCR & Smart Paste Import**, Roster Mass Edit, Unmatched Names, Waiting List, 14-Train Schedule Builder (Competition & Rest Week with timezone pairing), Vacations / Exemptions, Violations, Hall of Fame, and Admin Audit Log.
 - **Google Sheet:** `https://docs.google.com/spreadsheets/d/17wsaqQ9XOtc0tjGPsNRmKwSsSvZnp-EvEjkJ1wFUmgU/edit`
 
 ## Local Development & Testing
@@ -26,6 +28,8 @@ node tools/mock-api.mjs
 2. **Extensions → Apps Script** → paste `apps-script/Code.gs`.
 3. **Project Settings → Script Properties**:
    - `ADMIN_SECRET` — password for `admin.html` and sync APIs
+   - `MEMBER_JOIN_CODE` — alliance join code for first-time `portal.html` profile claims
+   - `GEMINI_API_KEY` — optional Gemini key for server-side `ocr_extract`
    - `VAPID_PUBLIC` — matches `config.js` `push.publicKey`
    - `VAPID_PRIVATE` — private key from `push/.vapid.json`
    - `VAPID_SUBJECT` — `mailto:anubisconsultants@gmail.com`
@@ -49,4 +53,6 @@ All write/sync endpoints accept JSON body with `"secret": "<ADMIN_SECRET>"`:
 - `sync_exercise`: `{ action, secret, date, entries: [{ member_name, rank?, score }] }`
 - `sync_zombie_siege`: `{ action, secret, date, total_waves?, entries: [{ member_name, waves_survived, is_perfect? }] }`
 - `sync_desert_storm`: `{ action, secret, date, event?, scores?, assignments? }`
-- `sync_trains`: `{ action, secret, rosters: [{ train_date, departure_time, train_name, conductor_name, vip_name }] }`
+- `sync_alliance_star`: `{ action, secret, event_number?, event_date, week_of?, awards: [{ page, award_key, award_title, member_name, stat_value, stat_text }] }`
+- `sync_trains`: `{ action, secret, rosters: [{ id, train_date, departure_time, train_name, conductor_name, vip_name, notes }] }`
+- `ocr_extract`: `{ action, secret, category, images: [{ mimeType, data }] }`
