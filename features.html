@@ -131,16 +131,16 @@
 
       <div class="feat-card gold" id="push">
         <div class="feat-ico">🔔</div>
-        <h3>2. Turn On Push Notifications</h3>
-        <p style="margin-bottom:6px;">Get instant Treasure, Lucky Gift, Rally, Event, Train Conductor/VIP, and direct R4/R5 alerts — even when the site is closed:</p>
+        <h3>2. Turn On Push Notifications (Android, iPhone &amp; Desktop)</h3>
+        <p style="margin-bottom:6px;">Push alerts are locked to your signed-in <strong>Member Profile Portal</strong> account so only you receive alerts for your commander name — even when the site is closed:</p>
         <ol class="step-list">
-          <li><strong>iPhone &amp; iPad (Safari only — required by Apple):</strong> Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> in Safari → tap <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>, then open <strong>RYsE HQ</strong> from your Home Screen icon.</li>
-          <li><strong>Option A (Inside Profile Portal):</strong> Sign in at <a href="portal.html" style="color:var(--gold-bright);">portal.html</a> → under <strong>🔔 My Push Notifications</strong> tap <strong>Enable Push on This Device</strong> → tap <strong>Allow</strong>. Manage or remove old devices under <em>Your Linked Devices</em>.</li>
-          <li><strong>Option B (From Public HQ):</strong> Tap the <strong>🔔 Bell</strong> button top-right on <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> → select your <strong>Commander username</strong> → tap <strong>Turn on notifications</strong> → <strong>Allow</strong>.</li>
-          <li>The bell turns gold (<code class="inline">🔔 YourName</code>). Tap it anytime to switch usernames or turn notifications off.</li>
+          <li><strong>Android (Chrome / Edge / Firefox):</strong> Open <a href="portal.html" style="color:var(--gold-bright);">👤 My Profile (portal.html)</a> → sign in → tap <strong>Enable Push on This Device</strong> → tap <strong>Allow</strong>. <em>(Optional: tap browser menu ⋮ → Add to Home screen / Install app.)</em></li>
+          <li><strong>iPhone &amp; iPad (iOS 16.4+ Safari — required by Apple):</strong> Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> in <strong>Safari</strong> → tap <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong> → launch the new <strong>RYsE HQ</strong> Home Screen icon → open <strong>👤 My Profile</strong> → sign in → tap <strong>Enable Push on This Device</strong> → <strong>Allow</strong>.</li>
+          <li><strong>Desktop (Windows / Mac — Chrome, Edge, Firefox):</strong> Sign in at <a href="portal.html" style="color:var(--gold-bright);">portal.html</a> → tap <strong>Enable Push on This Device</strong> → tap <strong>Allow</strong>.</li>
+          <li>Once enabled, the top-right bell on Public HQ turns gold (<code class="inline">🔔 YourName</code>). Manage or remove old devices anytime under <em>Your Linked Devices</em> in <a href="portal.html" style="color:var(--gold-bright);">portal.html</a>.</li>
         </ol>
         <div class="howto-tip">
-          <strong>Multiple devices?</strong> Repeat Step 2 on both your phone and laptop — every linked device receives your targeted alerts and shows up inside <a href="portal.html" style="color:var(--cyan);">portal.html</a>.
+          <strong>Multiple devices?</strong> Sign in on both your phone and computer and enable push on each — every linked device receives your Treasure, Lucky Gift, Rally, Event, Train, and direct R4/R5 alerts.
         </div>
       </div>
 
@@ -374,8 +374,8 @@
             </tr>
             <tr>
               <td><strong>Member Portal &amp; Push (POST)</strong></td>
-              <td class="mono">portal_lookup · portal_claim · portal_login · portal_update_profile · push_subscribe · push_unsubscribe · push_status</td>
-              <td><span class="pill-tag pill-info">Join Code / PIN / Device</span></td>
+              <td class="mono">member_lookup · member_claim · member_login · member_me · member_update_profile · push_subscribe (auth) · push_unsubscribe · push_status</td>
+              <td><span class="pill-tag pill-info">Member Session Token</span></td>
             </tr>
             <tr>
               <td><strong>Admin Push &amp; Callouts (POST)</strong></td>

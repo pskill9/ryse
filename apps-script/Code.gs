@@ -955,15 +955,14 @@ function pushSubscribe(ss, params) {
   if (!endpoint || !p256dh || !auth) {
     return { ok: false, error: 'subscription must have endpoint, keys.p256dh, and keys.auth' };
   }
-  // If an authenticated member session token is passed, bind authoritatively to it
+  // Push subscriptions are locked behind Member Profile Portal authentication
+  // so no one can subscribe under another commander's username.
   var authUser = params.token ? verifyMemberToken(ss, params.token) : null;
-  if (authUser && authUser.ok) {
-    username = authUser.username;
-    params.memberId = authUser.memberId;
+  if (!authUser || !authUser.ok) {
+    return { ok: false, error: 'Sign in at Member Profile Portal (portal.html) to enable push notifications' };
   }
-  if (!username) {
-    return { ok: false, error: 'username is required to subscribe' };
-  }
+  username = authUser.username;
+  params.memberId = authUser.memberId;
   if (!pushHostAllowed(endpoint)) {
     return { ok: false, error: 'endpoint is not a recognised push service' };
   }

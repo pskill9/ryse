@@ -282,7 +282,8 @@
 
     const dlHtml = activeSorted.map((m) => `<option value="${esc(m.current_name)}">`).join("");
     $("#memberDatalist").innerHTML = dlHtml;
-    $("#pushMemberList").innerHTML = dlHtml;
+    const pushDl = $("#pushMemberList");
+    if (pushDl) pushDl.innerHTML = dlHtml;
 
     const dosSel = $("#dossierSelect");
     const prevDos = state.dossierId || (activeSorted[0] && activeSorted[0].id);
@@ -2169,14 +2170,10 @@
     $("#bellBtn").addEventListener("click", () => {
       const open = $("#pushPanel").classList.toggle("hidden") === false;
       $("#bellBtn").setAttribute("aria-expanded", String(open));
-      if (open) { PUSH.switching = false; renderPushUi(); }
+      if (open) renderPushUi();
     });
     $("#pushDismiss").addEventListener("click", closePushPanel);
-    $("#pushEnable").addEventListener("click", onPushAction);
-    $("#pushSwitchBtn").addEventListener("click", () => {
-      PUSH.switching = !PUSH.switching;
-      renderPushUi();
-    });
+    $("#pushEnable")?.addEventListener("click", onPushDisable);
     document.addEventListener("click", (e) => {
       if ($("#pushPanel").classList.contains("hidden")) return;
       if (e.target.closest("#pushPanel") || e.target.closest("#bellBtn")) return;
@@ -2193,30 +2190,27 @@
     const bell = $("#bellBtn");
     const lbl = $("#bellLabel");
     const body = $("#pushPanelBody");
-    const picker = $("#pushUserPicker");
-    const input = $("#pushUsernameInput");
-    const go = $("#pushEnable");
-    const swBtn = $("#pushSwitchBtn");
+    const portalLink = $("#pushPortalLink");
+    const disableBtn = $("#pushEnable");
     const status = $("#pushPanelStatus");
 
     bell.classList.remove("on", "blocked", "unlinked");
     lbl.classList.add("hidden");
-    picker.classList.add("hidden");
-    swBtn.classList.add("hidden");
-    go.classList.remove("hidden");
-    go.disabled = PUSH.busy;
+    disableBtn.classList.add("hidden");
+    disableBtn.disabled = PUSH.busy;
+    portalLink.classList.remove("hidden");
+    portalLink.textContent = "👤 Open My Profile";
     status.textContent = "";
 
     if (PUSH.state === "ios") {
-      body.innerHTML = "On iPhone/iPad, install this HQ to your Home Screen first: tap <strong>Share → Add to Home Screen</strong>, then open it and tap the bell.";
-      go.classList.add("hidden");
+      body.innerHTML = "On iPhone/iPad, install this HQ to your Home Screen first: tap <strong>Share → Add to Home Screen</strong>, open it from your Home Screen, then sign in at <strong>👤 My Profile</strong> to enable push notifications.";
+      portalLink.classList.add("hidden");
       return;
     }
 
     if (typeof Notification !== "undefined" && Notification.permission === "denied") {
       bell.classList.add("blocked");
-      body.innerHTML = "Notifications are <strong>blocked</strong> in your browser settings. Allow them for this site and reload.";
-      go.classList.add("hidden");
+      body.innerHTML = "Notifications are <strong>blocked</strong> in your browser settings. Allow them for this site, reload, and enable push inside <strong>👤 My Profile</strong>.";
       return;
     }
 
@@ -2224,120 +2218,54 @@
       bell.classList.add("unlinked");
       lbl.textContent = "Unlinked";
       lbl.classList.remove("hidden");
-      body.innerHTML = "An admin removed your username association. Select your commander username below to re-link notifications, or turn them off.";
-      picker.classList.remove("hidden");
-      go.textContent = "Re-link & Enable";
+      body.innerHTML = "An admin removed your username association. Sign in to <strong>👤 My Profile</strong> to re-link push notifications to your commander account, or turn them off on this device.";
+      portalLink.textContent = "👤 Re-link in My Profile";
+      disableBtn.classList.remove("hidden");
+      disableBtn.textContent = "Turn off";
       return;
     }
 
-    if (PUSH.sub && PUSH.username && !PUSH.switching) {
+    if (PUSH.sub && PUSH.username) {
       bell.classList.add("on");
       lbl.textContent = PUSH.username;
       lbl.classList.remove("hidden");
-      body.innerHTML = `Subscribed as <strong>${esc(PUSH.username)}</strong>. You'll receive alliance alerts, shoutouts, and direct R4/R5 pings.`;
-      swBtn.classList.remove("hidden");
-      go.textContent = "Turn off";
+      body.innerHTML = `Subscribed as <strong>${esc(PUSH.username)}</strong>. You'll receive alliance alerts, shoutouts, Train pings, and direct R4/R5 mentions. Manage your linked devices in <strong>👤 My Profile</strong>.`;
+      portalLink.textContent = "👤 Manage Devices";
+      disableBtn.classList.remove("hidden");
+      disableBtn.textContent = "Turn off";
       return;
     }
 
-    if (PUSH.sub && PUSH.switching) {
-      bell.classList.add("on");
-      body.innerHTML = "Choose the commander username to associate with this device:";
-      picker.classList.remove("hidden");
-      input.value = PUSH.username || "";
-      go.textContent = "Save username";
-      return;
-    }
-
-    body.innerHTML = "Pick your <strong>in-game Commander username</strong> to get instant RYsE alerts, shoutouts, and direct mentions — even when this page is closed.";
-    picker.classList.remove("hidden");
-    input.value = PUSH.username || "";
-    go.textContent = "Turn on notifications";
+    body.innerHTML = "Push notifications are linked securely through your <strong>Member Profile Portal</strong> (Alliance Join Code + your personal PIN) so only you can receive alerts for your commander account.";
+    portalLink.textContent = "👤 Sign In & Enable Push";
   }
 
-  async function onPushAction() {
-    if (PUSH.busy) return;
+  async function onPushDisable() {
+    if (PUSH.busy || !PUSH.sub) return;
     const status = $("#pushPanelStatus");
-    const input = $("#pushUsernameInput");
+    const disableBtn = $("#pushEnable");
     PUSH.busy = true;
-    $("#pushEnable").disabled = true;
+    disableBtn.disabled = true;
     status.className = "status-msg";
-    status.textContent = "Working…";
+    status.textContent = "Turning off…";
 
     try {
-      // Case 1: Turn off existing active subscription
-      if (PUSH.sub && PUSH.username && !PUSH.switching && PUSH.state !== "unlinked") {
-        const ep = PUSH.sub.endpoint;
-        await PUSH.sub.unsubscribe();
-        PUSH.sub = null;
-        PUSH.username = "";
-        PUSH.state = "idle";
-        localStorage.removeItem(PUSH_USER_KEY);
-        await apiPost({ action: "push_unsubscribe", endpoint: ep }).catch(() => {});
-        status.className = "status-msg ok";
-        status.textContent = "Notifications turned off.";
-        renderPushUi();
-        return;
-      }
-
-      // Case 2: Subscribe, re-link, or switch username
-      const username = (input.value || "").trim();
-      if (!username) {
-        status.className = "status-msg err";
-        status.textContent = "Please select or enter your in-game Commander username first.";
-        return;
-      }
-
-      if (!PUSH.sub) {
-        const perm = await Notification.requestPermission();
-        if (perm !== "granted") {
-          status.className = "status-msg err";
-          status.textContent = "Browser notification permission was not granted.";
-          renderPushUi();
-          return;
-        }
-        PUSH.sub = await PUSH.reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: b64urlToBytes(CFG.push.publicKey),
-        });
-      }
-
-      const matched = state.memberByName.get(normalizeKey(username));
-      const res = await apiPost({
-        action: "push_subscribe",
-        username,
-        memberId: matched ? matched.id : "",
-        subscription: PUSH.sub.toJSON(),
-        ua: navigator.userAgent.slice(0, 180),
-      });
-
-      if (!res || !res.ok) {
-        throw new Error((res && res.error) || "Could not register subscription");
-      }
-
-      PUSH.username = res.username || username;
-      PUSH.memberId = res.memberId || "";
+      const ep = PUSH.sub.endpoint;
+      await PUSH.sub.unsubscribe();
+      PUSH.sub = null;
+      PUSH.username = "";
       PUSH.state = "idle";
-      PUSH.switching = false;
-      localStorage.setItem(PUSH_USER_KEY, PUSH.username);
-
-      navigator.serviceWorker.controller?.postMessage({
-        type: "config",
-        apiUrl: getApiUrl(),
-        publicKey: CFG.push.publicKey,
-        username: PUSH.username,
-        memberId: PUSH.memberId,
-      });
-
+      localStorage.removeItem(PUSH_USER_KEY);
+      await apiPost({ action: "push_unsubscribe", endpoint: ep }).catch(() => {});
+      status.className = "status-msg ok";
+      status.textContent = "Notifications turned off for this device.";
       renderPushUi();
-      $("#pushPanelStatus").className = "status-msg ok";
-      $("#pushPanelStatus").textContent = `Linked to ${PUSH.username}!`;
     } catch (err) {
       status.className = "status-msg err";
       status.textContent = String(err.message || err);
     } finally {
       PUSH.busy = false;
-      $("#pushEnable").disabled = false;
+      disableBtn.disabled = false;
     }
   }
 

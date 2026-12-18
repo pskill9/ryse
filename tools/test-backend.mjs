@@ -214,8 +214,8 @@ test("import_sheet + public privacy stripping + private tab blocking", () => {
   assert.strictEqual(adm.count, 1);
 });
 
-test("username-tied push subscribe, status, unlink, remove, and prune former", () => {
-  const h = makeHarness({ ADMIN_SECRET: "s1", VAPID_PUBLIC: "pub", VAPID_PRIVATE: "priv" });
+test("username-tied push subscribe (portal-auth locked), status, unlink, remove, and prune former", () => {
+  const h = makeHarness({ ADMIN_SECRET: "s1", MEMBER_JOIN_CODE: "TESTCODE", VAPID_PUBLIC: "pub", VAPID_PRIVATE: "priv" });
   h.POST({
     action: "import_sheet",
     secret: "s1",
@@ -223,29 +223,38 @@ test("username-tied push subscribe, status, unlink, remove, and prune former", (
     headers: ["id", "current_name", "rank", "status", "power_level"],
     rows: [
       ["m1", "Brattus", "R4", "active", "151.7M"],
-      ["m2", "OldPlayer", "R3", "former", "80.0M"],
+      ["m2", "OldPlayer", "R3", "active", "80.0M"],
     ],
   });
 
-  // Requires username
+  // Claim Member Portal sessions for both commanders
+  const cl1 = h.POST({ action: "member_claim", username: "Brattus", joinCode: "TESTCODE", pin: "1234" });
+  assert.strictEqual(cl1.ok, true);
+  const cl2 = h.POST({ action: "member_claim", username: "OldPlayer", joinCode: "TESTCODE", pin: "5678" });
+  assert.strictEqual(cl2.ok, true);
+
+  // Rejects unauthenticated subscribe (must sign in via Member Portal!)
   const bad1 = h.POST({
     action: "push_subscribe",
+    username: "Brattus",
     subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "k1", auth: "a1" } },
   });
   assert.strictEqual(bad1.ok, false);
 
-  // Rejects unknown host
+  // Rejects unknown host even with valid token
   const bad2 = h.POST({
     action: "push_subscribe",
+    token: cl1.token,
     username: "Brattus",
     subscription: { endpoint: "https://evil.example.com/push", keys: { p256dh: "k1", auth: "a1" } },
   });
   assert.strictEqual(bad2.ok, false);
 
-  // Valid subscribe ties to memberId m1
+  // Valid subscribe binds strictly to authenticated token's member (even if spoofed username passed)
   const sub1 = h.POST({
     action: "push_subscribe",
-    username: "brattus",
+    token: cl1.token,
+    username: "SomeoneElse",
     ua: "iPhone Safari",
     subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/dev1", keys: { p256dh: "k1", auth: "a1" } },
   });
@@ -254,13 +263,14 @@ test("username-tied push subscribe, status, unlink, remove, and prune former", (
   assert.strictEqual(sub1.username, "Brattus");
   assert.strictEqual(sub1.memberId, "m1");
 
-  // Second member (former)
+  // Second member subscribes, then later becomes former
   const sub2 = h.POST({
     action: "push_subscribe",
-    username: "OldPlayer",
+    token: cl2.token,
     subscription: { endpoint: "https://web.push.apple.com/dev2", keys: { p256dh: "k2", auth: "a2" } },
   });
   assert.strictEqual(sub2.ok, true);
+  h.POST({ action: "update_member", secret: "s1", id: "m2", status: "former" });
 
   // Admin list sees both with ranks and statuses
   const list1 = h.POST({ action: "push_list", secret: "s1", includeDisabled: true });
@@ -288,10 +298,10 @@ test("username-tied push subscribe, status, unlink, remove, and prune former", (
   assert.strictEqual(pr.ok, true);
   assert.strictEqual(pr.pruned, 2);
 
-  // Re-subscribe and remove by username
+  // Re-subscribe with token and remove by username
   h.POST({
     action: "push_subscribe",
-    username: "Brattus",
+    token: cl1.token,
     subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/dev3", keys: { p256dh: "k3", auth: "a3" } },
   });
   const rm = h.POST({ action: "push_remove", secret: "s1", username: "Brattus" });
@@ -300,7 +310,20 @@ test("username-tied push subscribe, status, unlink, remove, and prune former", (
 });
 
 test("callout + single-send push_claim + push_relay + push_apply pruning", () => {
-  const h = makeHarness({ ADMIN_SECRET: "s1" });
+  const h = makeHarness({ ADMIN_SECRET: "s1", MEMBER_JOIN_CODE: "TESTCODE" });
+  h.POST({
+    action: "import_sheet",
+    secret: "s1",
+    sheet: "Members",
+    headers: ["id", "current_name", "rank", "status", "power_level"],
+    rows: [
+      ["ma", "A", "R3", "active", "100M"],
+      ["mb", "B", "R3", "active", "100M"],
+    ],
+  });
+  const tokA = h.POST({ action: "member_claim", username: "A", joinCode: "TESTCODE", pin: "1111" }).token;
+  const tokB = h.POST({ action: "member_claim", username: "B", joinCode: "TESTCODE", pin: "2222" }).token;
+
   const c = h.POST({
     action: "callout",
     secret: "s1",
@@ -324,12 +347,12 @@ test("callout + single-send push_claim + push_relay + push_apply pruning", () =>
   // Relay + apply results (201 stays live, 410 gets disabled)
   h.POST({
     action: "push_subscribe",
-    username: "A",
+    token: tokA,
     subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/live", keys: { p256dh: "k", auth: "a" } },
   });
   h.POST({
     action: "push_subscribe",
-    username: "B",
+    token: tokB,
     subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/dead", keys: { p256dh: "k", auth: "a" } },
   });
 

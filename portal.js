@@ -442,6 +442,7 @@
           type: "config",
           apiUrl: getApiUrl(),
           publicKey: CFG.push.publicKey,
+          token: state.token,
           username: state.member.current_name,
           memberId: state.member.id,
         });

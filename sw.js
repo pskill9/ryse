@@ -31,6 +31,7 @@ self.addEventListener("message", (event) => {
     event.waitUntil(kvSet("cfg", {
       apiUrl: msg.apiUrl || "",
       publicKey: msg.publicKey || "",
+      token: msg.token || "",
       username: msg.username || "",
       memberId: msg.memberId || "",
     }));
@@ -96,7 +97,7 @@ function b64urlToBytes(s) {
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil((async () => {
     const cfg = await kvGet("cfg");
-    if (!cfg || !cfg.apiUrl || !cfg.publicKey || !cfg.username) return;
+    if (!cfg || !cfg.apiUrl || !cfg.publicKey || !cfg.token) return;
     const sub = event.newSubscription || await self.registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: b64urlToBytes(cfg.publicKey),
@@ -106,7 +107,8 @@ self.addEventListener("pushsubscriptionchange", (event) => {
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action: "push_subscribe",
-        username: cfg.username,
+        token: cfg.token,
+        username: cfg.username || "",
         memberId: cfg.memberId || "",
         replaces: event.oldSubscription ? event.oldSubscription.endpoint : "",
         subscription: sub.toJSON(),

@@ -42,20 +42,14 @@
     <button class="refresh-btn" id="refreshBtn" type="button" title="Refresh alliance data" aria-label="Refresh">↻</button>
   </div>
 
-  <!-- Username-tied Push Notification Panel -->
+  <!-- Member Push Notification Status Panel (Subscriptions managed in Member Profile Portal) -->
   <div class="push-panel hidden" id="pushPanel" role="dialog" aria-modal="false" aria-labelledby="pushPanelTitle">
     <h3 class="push-panel-title" id="pushPanelTitle">Member Notifications</h3>
     <p class="push-panel-body" id="pushPanelBody"></p>
-    <div class="push-user-picker hidden" id="pushUserPicker">
-      <label for="pushUsernameInput">Your Commander Username</label>
-      <input type="search" id="pushUsernameInput" list="pushMemberList"
-             placeholder="Search or type your in-game name…" autocomplete="off" spellcheck="false" style="width:100%;">
-      <datalist id="pushMemberList"></datalist>
-    </div>
     <p class="status-msg" id="pushPanelStatus"></p>
     <div class="push-panel-actions" id="pushPanelActions">
-      <button class="push-btn push-btn-go" id="pushEnable" type="button">Turn on</button>
-      <button class="push-btn hidden" id="pushSwitchBtn" type="button">Change username</button>
+      <a class="push-btn push-btn-go" id="pushPortalLink" href="portal.html" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">👤 Open My Profile</a>
+      <button class="push-btn hidden" id="pushEnable" type="button">Turn off</button>
       <button class="push-btn" id="pushDismiss" type="button">Close</button>
     </div>
   </div>
