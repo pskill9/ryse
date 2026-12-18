@@ -47,6 +47,17 @@
     color: #090d18; font-family: var(--font-display); font-weight: 700; font-size: 12px;
   }
   .cta-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .howto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
+  .howto-tip {
+    margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.22);
+    color: var(--text-soft); font-size: 12.5px;
+  }
+  .howto-tip strong { color: var(--cyan); }
+  .howto-tip.gold {
+    background: rgba(245, 196, 81, 0.08); border-color: rgba(245, 196, 81, 0.28);
+  }
+  .howto-tip.gold strong { color: var(--gold-bright); }
   code.inline {
     font-family: var(--font-mono); font-size: 12px;
     background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 6px; color: var(--gold-bright);
@@ -69,10 +80,11 @@
 </header>
 
 <nav class="nav-bar">
-  <a class="nav-tab active" href="#members" style="text-decoration:none;">👥 Member Features</a>
-  <a class="nav-tab" href="#push" style="text-decoration:none;">🔔 Push Notifications</a>
+  <a class="nav-tab active" href="#howto-members" style="text-decoration:none;">📖 How to Use (Members)</a>
+  <a class="nav-tab" href="#howto-admins" style="text-decoration:none;">🛠️ How to Use (Admins)</a>
+  <a class="nav-tab" href="#members" style="text-decoration:none;">👥 Member Features</a>
   <a class="nav-tab" href="#vacations" style="text-decoration:none;">🏖️ Vacations</a>
-  <a class="nav-tab" href="#admins" style="text-decoration:none;">🛡️ R4/R5 Admin Console</a>
+  <a class="nav-tab" href="#admins" style="text-decoration:none;">🛡️ Admin Features</a>
   <a class="nav-tab" href="#api" style="text-decoration:none;">📊 Live Google Sheets &amp; API</a>
 </nav>
 
@@ -81,15 +93,116 @@
   <section class="hero-head">
     <img class="crest" src="assets/crest.png" alt="RYsE 2254 Crest">
     <div>
-      <p class="eyebrow">Server 2254 · Complete Platform Guide</p>
-      <h1 class="hero-title">[RYsE] Rise of Dominion HQ — Features</h1>
+      <p class="eyebrow">Server 2254 · Complete Platform &amp; How-To Guide</p>
+      <h1 class="hero-title">[RYsE] Rise of Dominion HQ — Features &amp; How to Use</h1>
       <p class="hero-note">
-        Everything regular alliance members and R4/R5 leadership can do on RYsE HQ — backed 100% live by Google Sheets with instant username-linked push alerts, vacation exemptions, and Phone OCR data sync.
+        Step-by-step guides and full feature reference for regular alliance members and R4/R5 leadership — backed 100% live by Google Sheets with self-service profiles, instant username-linked push alerts, vacation exemptions, and Phone OCR data sync.
       </p>
       <div class="cta-bar">
         <a class="btn-primary" href="index.html">⚡ Launch Public HQ</a>
         <a class="btn-ghost" href="portal.html">👤 Member Profile Portal</a>
         <a class="btn-ghost" href="admin.html">🔒 Open R4/R5 Admin Console</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW TO USE: REGULAR MEMBERS -->
+  <section class="section" id="howto-members">
+    <div class="section-head">
+      <h2 class="section-title">📖 How to Use — Regular Members</h2>
+      <span class="pill-tag pill-pass">2-Minute Quickstart</span>
+    </div>
+    <div class="howto-grid">
+      <div class="feat-card gold">
+        <div class="feat-ico">👤</div>
+        <h3>1. Claim &amp; Fill Out Your Profile</h3>
+        <p style="margin-bottom:6px;">Set your avatar, country, and timezone so you show up accurately on the Global Map and get paired with a matching-timezone Train partner:</p>
+        <ol class="step-list">
+          <li>Open <a href="portal.html" style="color:var(--gold-bright);">👤 My Profile (portal.html)</a> from the top-right header of Public HQ.</li>
+          <li>Type or pick your <strong>In-Game Commander Name</strong> and tap <strong>Next →</strong>.</li>
+          <li><strong>First visit?</strong> Enter the <strong>Alliance Join Code</strong> (ask any R4/R5 in alliance chat), choose your personal <strong>PIN / Password</strong> (4+ characters), and tap <strong>Claim Profile &amp; Sign In</strong>. <em>(Returning members simply enter their PIN.)</em></li>
+          <li>Pick your <strong>Profile Avatar</strong> (18 presets or <strong>🎲 Surprise Me</strong>), enter your <strong>Country / Location</strong>, <strong>Time Zone</strong> (verify the live clock preview), optional <strong>Profession</strong> (Engineer / War Leader), and <strong>Notes / Bio</strong>.</li>
+          <li>Tap <strong>Save My Profile</strong> — your updates go live across Public HQ immediately.</li>
+        </ol>
+        <div class="howto-tip gold">
+          <strong>Forgot your PIN?</strong> Message any R4/R5 in alliance chat for a <strong>1-Click Reset Link</strong> — opening the link lets you set a new PIN without needing the join code.
+        </div>
+      </div>
+
+      <div class="feat-card gold" id="push">
+        <div class="feat-ico">🔔</div>
+        <h3>2. Turn On Push Notifications</h3>
+        <p style="margin-bottom:6px;">Get instant Treasure, Lucky Gift, Rally, Event, Train Conductor/VIP, and direct R4/R5 alerts — even when the site is closed:</p>
+        <ol class="step-list">
+          <li><strong>iPhone &amp; iPad (Safari only — required by Apple):</strong> Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> in Safari → tap <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>, then open <strong>RYsE HQ</strong> from your Home Screen icon.</li>
+          <li><strong>Option A (Inside Profile Portal):</strong> Sign in at <a href="portal.html" style="color:var(--gold-bright);">portal.html</a> → under <strong>🔔 My Push Notifications</strong> tap <strong>Enable Push on This Device</strong> → tap <strong>Allow</strong>. Manage or remove old devices under <em>Your Linked Devices</em>.</li>
+          <li><strong>Option B (From Public HQ):</strong> Tap the <strong>🔔 Bell</strong> button top-right on <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> → select your <strong>Commander username</strong> → tap <strong>Turn on notifications</strong> → <strong>Allow</strong>.</li>
+          <li>The bell turns gold (<code class="inline">🔔 YourName</code>). Tap it anytime to switch usernames or turn notifications off.</li>
+        </ol>
+        <div class="howto-tip">
+          <strong>Multiple devices?</strong> Repeat Step 2 on both your phone and laptop — every linked device receives your targeted alerts and shows up inside <a href="portal.html" style="color:var(--cyan);">portal.html</a>.
+        </div>
+      </div>
+
+      <div class="feat-card">
+        <div class="feat-ico">🗺️</div>
+        <h3>3. Check Stats, Trains &amp; Vacations</h3>
+        <ol class="step-list">
+          <li><strong>Daily / Weekly Check-In:</strong> Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> (no login needed) to track active pinned alerts, your <strong>VS Duel (43M min)</strong> &amp; <strong>Donations (30K min)</strong> compliance, <strong>Alliance Star</strong> trophies, and <strong>Weekly Trains</strong> (12:00 &amp; 18:00 server time with your local time).</li>
+          <li><strong>Commander Dossier &amp; Global Map:</strong> Tap any name in <strong>Roster</strong> for power curves and local time, or open <strong>Timezones</strong> to see who is currently awake (08:00–23:00) on the live world map.</li>
+          <li><strong>Going on Vacation?</strong> Message an <strong>R4 or R5</strong> in alliance chat with your dates. Once approved, it appears under <strong>🏖️ My Approved Vacations</strong> in <a href="portal.html" style="color:var(--gold-bright);">portal.html</a> and automatically marks you <span class="pill-tag pill-excused">🏖️ EXCUSED</span> on VS &amp; Donations.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW TO USE: R4 / R5 ADMINS -->
+  <section class="section" id="howto-admins">
+    <div class="section-head">
+      <h2 class="section-title">🛠️ How to Use — R4 / R5 Admins</h2>
+      <span class="pill-tag pill-fail">Admin Console Workflow</span>
+    </div>
+    <div class="howto-grid">
+      <div class="feat-card gold">
+        <div class="feat-ico">🔑</div>
+        <h3>1. Unlock &amp; Manage Member Access</h3>
+        <ol class="step-list">
+          <li>Open <a href="admin.html" style="color:var(--gold-bright);">Admin Console (admin.html)</a> and enter the <strong>R4/R5 Admin Password</strong> to unlock.</li>
+          <li>Under <strong>🔑 Member Portal Access</strong>, copy and share the <strong>Alliance Join Code</strong> in alliance chat when onboarding new members (or rotate it anytime if someone leaves).</li>
+          <li>If a member forgets their PIN, pick their name under <strong>1-Click Invite / PIN Reset Link</strong>, generate a link, and DM it to them in-game or Discord.</li>
+          <li>Use <strong>Push Subscribers</strong> to verify linked usernames, send a 1-on-1 <strong>Direct Ping</strong>, <strong>Unlink</strong> a device, or click <strong>Prune Former Members</strong> after roster cleanup.</li>
+        </ol>
+      </div>
+
+      <div class="feat-card gold">
+        <div class="feat-ico">🚨</div>
+        <h3>2. Fire Alerts &amp; Targeted Shoutouts</h3>
+        <ol class="step-list">
+          <li><strong>Urgent In-Game Pings:</strong> In <strong>Quick Alerts (2-Tap Safety)</strong>, tap a button once to arm (💰 Treasure, 🎁 Lucky Gift, ⚔️ Rally, 🌪️ Event Starting) and tap again within 5 seconds to pin on HQ &amp; push immediately.</li>
+          <li><strong>Targeted Announcements:</strong> Use the <strong>Shoutout &amp; Targeted Push Composer</strong> to pick a template, set an expiry duration, and choose an audience: <strong>All Subscribers</strong>, <strong>Specific Ranks (e.g. R4 &amp; R5)</strong>, or <strong>Selected Commanders</strong>.</li>
+          <li>Manage or expire active banners anytime under <strong>Currently Showing on Public HQ</strong>.</li>
+        </ol>
+      </div>
+
+      <div class="feat-card">
+        <div class="feat-ico">📸</div>
+        <h3>3. Sync Game Data, Roster &amp; Vacations</h3>
+        <ol class="step-list">
+          <li><strong>Upload Screenshots (Web OCR):</strong> Open <strong>📸 Screenshot AI OCR &amp; Smart Paste Import</strong>, choose the category (<strong>Members, Kills, THP, VS, Donations, Exercise, Zombie Siege, or ⭐ Alliance Star</strong>), drop 1–5 screenshots (or paste text/CSV), review matched names in the preview table, and click <strong>Save to Google Sheets</strong>. <em>(Or sync automatically from the Last War Assistant Android app's Backup tab!)</em></li>
+          <li><strong>Edit Roster &amp; Recruits:</strong> Update ranks, active/former status, locations, timezones, and notes inline in <strong>Roster Management &amp; Mass Edit</strong>, clear the <strong>Unmatched Names Queue</strong>, and track applicants in <strong>Waiting List</strong>.</li>
+          <li><strong>Approve Vacations:</strong> Under <strong>🏖️ Member Vacations</strong>, pick the commander, choose a scope (All Minimums / VS Only / Donations Only / Events Only) and preset duration (<strong>+3d / +1w / +2w</strong> or custom dates), and save.</li>
+        </ol>
+      </div>
+
+      <div class="feat-card">
+        <div class="feat-ico">🚂</div>
+        <h3>4. Build &amp; Push Weekly Train Schedules</h3>
+        <ol class="step-list">
+          <li>Open <strong>Train Schedule Builder (2 Trains/Day · 14/Week)</strong> in <a href="admin.html" style="color:var(--gold-bright);">admin.html</a>.</li>
+          <li>Select <strong>⚔️ Competition Week</strong> or <strong>🛡️ Rest Week</strong> (for Rest Week, verify the 4 R4 Officers: Warlord, Recruiter, Muse, Butler — they auto-save).</li>
+          <li>Click <strong>Generate</strong> to auto-fill all 14 Sun–Sat slots (Train 1 at <strong>12:00</strong> &amp; Train 2 at <strong>18:00</strong> server time) using latest VS, Donations, Desert Storm, Alliance Star, and nearest-timezone pairing while skipping members on vacation.</li>
+          <li>Use <strong>🎲 Re-roll Randomizers</strong> or per-row dropdowns to adjust any slot, then click <strong>Save &amp; Push Assigned</strong> (pings only scheduled Conductors &amp; VIPs) and <strong>Copy Shareable Text</strong> to post in alliance chat.</li>
+        </ol>
       </div>
     </div>
   </section>
@@ -150,39 +263,17 @@
     </div>
   </section>
 
-  <!-- SECTION 2: PUSH NOTIFICATIONS -->
-  <section class="section" id="push">
+  <!-- SECTION 2: PUSH NOTIFICATION DETAILS -->
+  <section class="section" id="push-details">
     <div class="section-head">
-      <h2 class="section-title">Username-Tied Push Notifications</h2>
+      <h2 class="section-title">🔔 What Push Notifications Cover</h2>
       <span class="pill-tag pill-info">Works Even When Closed</span>
     </div>
-    <div class="grid-2">
-      <div class="feat-card gold">
-        <div class="feat-ico">🤖</div>
-        <h3>Android &amp; Desktop (Chrome, Edge, Firefox)</h3>
-        <ol class="step-list">
-          <li>Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> and tap the <strong>🔔 Bell</strong> button in the top-right header.</li>
-          <li>Type or select your <strong>in-game Commander username</strong> from the active RYsE roster list.</li>
-          <li>Tap <strong>Turn on notifications</strong> and tap <strong>Allow</strong> on the browser permission prompt.</li>
-          <li>The bell turns gold showing your name (<code class="inline">🔔 YourName</code>). Tap it anytime to <strong>Change username</strong> or <strong>Turn off</strong>.</li>
-        </ol>
-      </div>
-      <div class="feat-card gold">
-        <div class="feat-ico">🍎</div>
-        <h3>iPhone &amp; iPad (iOS Safari)</h3>
-        <p style="margin-bottom:6px;">Apple requires installing the page as a Home Screen app before enabling Web Push:</p>
-        <ol class="step-list">
-          <li>Open <a href="index.html" style="color:var(--gold-bright);">Public HQ</a> in <strong>Safari</strong>.</li>
-          <li>Tap the <strong>Share</strong> icon → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
-          <li>Launch <strong>RYsE HQ</strong> from the new Home Screen icon.</li>
-          <li>Tap the <strong>🔔 Bell</strong> top-right → pick your <strong>Commander username</strong> → tap <strong>Turn on notifications</strong> → <strong>Allow</strong>.</li>
-        </ol>
-      </div>
-    </div>
-    <div class="panel" style="margin-top:14px;">
+    <div class="panel">
       <p style="margin:0;color:var(--text-soft);font-size:13.5px;">
         <strong>What notifications you receive:</strong> Instant Treasure &amp; Lucky Gift alerts, Rally calls, Event reminders, Shoutouts, Train Conductor/VIP assignments, and direct R4/R5 pings targeted to your rank or username.
         If an admin removes or unlinks your username association, your device stops receiving pushes immediately and shows an <span class="pill-tag pill-excused">Unlinked</span> prompt next time you visit.
+        See <a href="#push" style="color:var(--gold-bright);">Step 2 above</a> for Android, Desktop, and iOS Home Screen setup instructions.
       </p>
     </div>
   </section>
@@ -282,9 +373,9 @@
               <td><span class="pill-tag pill-pass">Public</span></td>
             </tr>
             <tr>
-              <td><strong>Member Push (POST)</strong></td>
-              <td class="mono">push_subscribe · push_unsubscribe · push_status</td>
-              <td><span class="pill-tag pill-info">Device Endpoint</span></td>
+              <td><strong>Member Portal &amp; Push (POST)</strong></td>
+              <td class="mono">portal_lookup · portal_claim · portal_login · portal_update_profile · push_subscribe · push_unsubscribe · push_status</td>
+              <td><span class="pill-tag pill-info">Join Code / PIN / Device</span></td>
             </tr>
             <tr>
               <td><strong>Admin Push &amp; Callouts (POST)</strong></td>
@@ -293,7 +384,7 @@
             </tr>
             <tr>
               <td><strong>Phone OCR &amp; CRUD (POST)</strong></td>
-              <td class="mono">update_member · entity_upsert · entity_bulk_upsert · entity_delete · sync_members · sync_kills · sync_thp · sync_vs · sync_donations · sync_exercise · sync_zombie_siege · sync_desert_storm · sync_trains</td>
+              <td class="mono">ocr_extract · update_member · entity_upsert · entity_bulk_upsert · entity_delete · sync_members · sync_kills · sync_thp · sync_vs · sync_donations · sync_exercise · sync_zombie_siege · sync_desert_storm · sync_alliance_star · sync_trains</td>
               <td><span class="pill-tag pill-fail">ADMIN_SECRET</span></td>
             </tr>
           </tbody>
@@ -311,8 +402,19 @@
   <div><span class="brand-mark small">[RYsE]</span> <span>Rise of Dominion · Server 2254</span></div>
   <div style="display:flex;gap:14px;">
     <a href="index.html" style="color:var(--cyan);text-decoration:none;">Public HQ</a>
+    <a href="portal.html" style="color:var(--gold-bright);text-decoration:none;">My Profile</a>
     <a href="admin.html" style="color:var(--gold-bright);text-decoration:none;">Admin Console</a>
   </div>
 </footer>
+
+<script>
+  // Highlight active section nav tab on click
+  document.querySelectorAll('.nav-bar .nav-tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      document.querySelectorAll('.nav-bar .nav-tab').forEach(function (t) { t.classList.remove('active'); });
+      tab.classList.add('active');
+    });
+  });
+</script>
 </body>
 </html>
