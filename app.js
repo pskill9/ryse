@@ -2337,6 +2337,17 @@
   function wireControls() {
     $("#footerMotto").textContent = CFG.footerMotto || "";
 
+    // Brand crest/logo click -> Overview homepage (instant tab switch, no reload)
+    const brandHome = $("#brandHomeLink");
+    if (brandHome) {
+      brandHome.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        switchTab("overview");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
     // Nav tabs
     $("#mainNav").addEventListener("click", (e) => {
       const b = e.target.closest(".nav-tab");

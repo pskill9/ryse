@@ -99,11 +99,16 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex-shrink: 0; }
+.brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex-shrink: 0; text-decoration: none; color: inherit; cursor: pointer; }
 .brand-crest-sm {
   width: 34px; height: 34px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
   border: 1px solid var(--border-gold);
   box-shadow: 0 0 18px rgba(240, 190, 73, 0.24);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.brand:hover .brand-crest-sm {
+  transform: scale(1.05);
+  box-shadow: 0 0 24px rgba(240, 190, 73, 0.42);
 }
 .brand-mark {
   font-family: var(--font-display); font-weight: 700; font-size: 17px;
