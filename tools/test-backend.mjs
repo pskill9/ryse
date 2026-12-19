@@ -61,6 +61,19 @@ function makeHarness(propsInit = {}) {
           while (row.length < c) row.push("");
           row[c - 1] = val;
         },
+        clearContent: () => {
+          for (let i = 0; i < nr; i++) {
+            const row = grid[r - 1 + i];
+            if (!row) continue;
+            for (let j = 0; j < nc; j++) {
+              if (c - 1 + j < row.length) row[c - 1 + j] = "";
+            }
+          }
+          // Trim trailing completely empty rows so getLastRow() matches Google Sheets
+          while (grid.length > 0 && grid[grid.length - 1].every((cell) => cell === "" || cell === null || cell === undefined)) {
+            grid.pop();
+          }
+        },
       }),
     };
     return sh;
@@ -678,6 +691,116 @@ test("Alliance Star Weekly Awards: sync_alliance_star, date normalization, diacr
   assert.strictEqual(ocr.event_date, "2026-12-13");
   assert.strictEqual(ocr.awards.length, 1);
   assert.strictEqual(ocr.awards[0].member_name, "BEĖF");
+});
+
+test("replaceDate wipes only target date before saving & clear_date_data preserves Members profiles", () => {
+  const h = makeHarness({ ADMIN_SECRET: "adm1" });
+  h.POST({
+    action: "import_sheet",
+    secret: "adm1",
+    sheet: "Members",
+    headers: ["id", "current_name", "rank", "status", "power_level", "timezone", "location"],
+    rows: [
+      ["m1", "BEEF", "R4", "active", "164.3M", "UTC-5", "USA"],
+      ["m2", "Makpy", "R4", "active", "150.0M", "UTC+1", "Poland"],
+    ],
+  });
+
+  // Seed VS scores across two days
+  h.POST({
+    action: "sync_vs",
+    secret: "adm1",
+    date: "2026-12-18",
+    entries: [
+      { member_id: "m1", member_name: "BEEF", score: 10000000 },
+      { member_id: "m2", member_name: "Makpy", score: 9000000 },
+    ],
+  });
+  h.POST({
+    action: "sync_vs",
+    secret: "adm1",
+    date: "2026-12-19",
+    entries: [
+      { member_id: "m1", member_name: "BEEF", score: 12000000 },
+      { member_id: "m2", member_name: "Makpy", score: 11000000 },
+      { member_id: "m_typo", member_name: "WrongOCRName", score: 5000000 },
+    ],
+  });
+
+  // Replace 2026-12-19 with corrected list (WrongOCRName omitted)
+  const repVs = h.POST({
+    action: "sync_vs",
+    secret: "adm1",
+    date: "2026-12-19",
+    replaceDate: true,
+    entries: [
+      { member_id: "m1", member_name: "BEEF", score: 15000000 },
+    ],
+  });
+  assert.strictEqual(repVs.ok, true);
+  assert.strictEqual(repVs.replacedDeleted, 3);
+  assert.strictEqual(repVs.vs.inserted, 1);
+
+  const vsRows = h.GET({ action: "data", sheet: "VSScores" }).data;
+  const dec18 = vsRows.filter((r) => r.recorded_date === "2026-12-18");
+  const dec19 = vsRows.filter((r) => r.recorded_date === "2026-12-19");
+  assert.strictEqual(dec18.length, 2, "Previous day rows must remain untouched");
+  assert.strictEqual(dec19.length, 1, "Replaced day should only contain new rows");
+  assert.strictEqual(dec19[0].member_name, "BEEF");
+  assert.strictEqual(Number(dec19[0].score), 15000000);
+
+  // Sync members power snapshot on 2026-12-19, then clear_date_data for members
+  h.POST({
+    action: "sync_members",
+    secret: "adm1",
+    date: "2026-12-19",
+    members: [
+      { id: "m1", name: "BEEF", rank: "R4", power_level: "165.0M" },
+      { id: "m2", name: "Makpy", rank: "R4", power_level: "151.0M" },
+    ],
+  });
+  const clrMem = h.POST({
+    action: "clear_date_data",
+    secret: "adm1",
+    category: "members",
+    date: "2026-12-19",
+  });
+  assert.strictEqual(clrMem.ok, true);
+  assert.strictEqual(clrMem.deleted, 2);
+
+  // Members profiles (timezone, location) MUST remain completely intact!
+  const memRows = h.GET({ action: "data", sheet: "Members" }).data;
+  assert.strictEqual(memRows.length, 2);
+  assert.strictEqual(memRows.find((m) => m.id === "m1").timezone, "UTC-5");
+  const pwrRows = h.GET({ action: "data", sheet: "MemberPowerHistory" }).data;
+  assert.strictEqual(pwrRows.length, 0);
+
+  // Clear Alliance Star event date completely (all rows removed, header stays valid)
+  h.POST({
+    action: "sync_alliance_star",
+    secret: "adm1",
+    event_date: "2026-12-13",
+    awards: [
+      { award_key: "mvp", member_name: "BEEF", stat_value: 12 },
+      { award_key: "good_helper", member_name: "Makpy", stat_value: 500 },
+    ],
+  });
+  const clrStar = h.POST({
+    action: "clear_date_data",
+    secret: "adm1",
+    category: "alliance_star",
+    date: "2026-12-13",
+  });
+  assert.strictEqual(clrStar.ok, true);
+  assert.strictEqual(clrStar.deleted, 2);
+  assert.strictEqual(h.GET({ action: "module", name: "alliance_star" }).awards.length, 0);
+
+  // Clear Donations and verify unauthorized call is rejected
+  const unauth = h.POST({ action: "clear_date_data", secret: "wrong", category: "vs", date: "2026-12-18" });
+  assert.strictEqual(unauth.ok, false);
+  const clrVs = h.POST({ action: "clear_date_data", secret: "adm1", category: "vs", date: "2026-12-18" });
+  assert.strictEqual(clrVs.ok, true);
+  assert.strictEqual(clrVs.deleted, 2);
 });
 
 console.log(`\n${passed} passed\n`);

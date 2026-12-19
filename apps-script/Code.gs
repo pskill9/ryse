@@ -171,6 +171,7 @@ function doPost(e) {
     if (action === 'sync_desert_storm') return jsonResponse(syncDesertStorm(ss, params));
     if (action === 'sync_trains') return jsonResponse(syncTrains(ss, params));
     if (action === 'sync_alliance_star') return jsonResponse(syncAllianceStar(ss, params));
+    if (action === 'clear_date_data') return jsonResponse(clearDateData(ss, params));
 
     return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });
   } catch (err) {
@@ -1943,13 +1944,21 @@ function syncMembers(ss, params) {
   }
 
   var mRes = entityBulkUpsert(ss, { secret: params.secret, sheet: 'Members', records: memberUpserts });
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    // Only replace that date's power snapshots — never delete Members profiles!
+    replacedDeleted = deleteRowsWhere(ss, 'MemberPowerHistory', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'members ' + date + ' -' + replacedDeleted);
+  }
   var pRes = upsertCompositeRows(ss, 'MemberPowerHistory',
     ['member_name', 'rank', 'status', 'recorded_date', 'power_level', 'member_id'],
     powerSnapshots,
     function (r) { return String(r.member_id || normalizeNameKey(r.member_name)) + '|' + extractDateOnly(r.recorded_date); }
   );
 
-  return { ok: true, date: date, members: mRes, powerHistory: pRes };
+  return { ok: true, date: date, members: mRes, powerHistory: pRes, replacedDeleted: replacedDeleted };
 }
 
 /**
@@ -2027,6 +2036,13 @@ function syncKills(ss, params) {
     }
   }
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'KillScores', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'kills ' + date + ' -' + replacedDeleted);
+  }
   var kRes = upsertCompositeRows(ss, 'KillScores',
     ['member_name', 'recorded_date', 'score', 'created_date', 'updated_date', 'id', 'alliance_id', 'member_id', 'created_by'],
     rows,
@@ -2035,7 +2051,7 @@ function syncKills(ss, params) {
   if (memberUpdates.length) {
     entityBulkUpsert(ss, { secret: params.secret, sheet: 'Members', records: memberUpdates });
   }
-  return { ok: true, date: date, kills: kRes, membersUpdated: memberUpdates.length };
+  return { ok: true, date: date, kills: kRes, membersUpdated: memberUpdates.length, replacedDeleted: replacedDeleted };
 }
 
 function syncThp(ss, params) {
@@ -2072,6 +2088,13 @@ function syncThp(ss, params) {
     if (m) memberUpdates.push({ id: m.id, current_total_hero_power: thp });
   }
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'MemberTHPHistory', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'thp ' + date + ' -' + replacedDeleted);
+  }
   var tRes = upsertCompositeRows(ss, 'MemberTHPHistory',
     ['member_name', 'rank', 'status', 'recorded_date', 'total_hero_power', 'member_id'],
     rows,
@@ -2080,7 +2103,7 @@ function syncThp(ss, params) {
   if (memberUpdates.length) {
     entityBulkUpsert(ss, { secret: params.secret, sheet: 'Members', records: memberUpdates });
   }
-  return { ok: true, date: date, thp: tRes, membersUpdated: memberUpdates.length };
+  return { ok: true, date: date, thp: tRes, membersUpdated: memberUpdates.length, replacedDeleted: replacedDeleted };
 }
 
 function syncVs(ss, params) {
@@ -2106,12 +2129,19 @@ function syncVs(ss, params) {
     };
   }).filter(function (r) { return !!r.member_name; });
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'VSScores', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'vs ' + date + ' -' + replacedDeleted);
+  }
   var res = upsertCompositeRows(ss, 'VSScores',
     ['member_name', 'competition_id', 'recorded_date', 'score', 'created_date', 'updated_date', 'id', 'alliance_id', 'member_id', 'alliance_size_at_record', 'created_by'],
     rows,
     function (r) { return String(r.member_id || normalizeNameKey(r.member_name)) + '|' + extractDateOnly(r.recorded_date); }
   );
-  return { ok: true, date: date, competition_id: compId, vs: res };
+  return { ok: true, date: date, competition_id: compId, vs: res, replacedDeleted: replacedDeleted };
 }
 
 function syncDonations(ss, params) {
@@ -2137,12 +2167,19 @@ function syncDonations(ss, params) {
     };
   }).filter(function (r) { return !!r.member_name; });
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'Donations', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'donations ' + date + ' -' + replacedDeleted);
+  }
   var res = upsertCompositeRows(ss, 'Donations',
     ['member_name', 'recorded_date', 'amount', 'created_date', 'updated_date', 'id', 'alliance_id', 'member_id', 'week_of', 'created_by'],
     rows,
     function (r) { return String(r.member_id || normalizeNameKey(r.member_name)) + '|' + extractDateOnly(r.recorded_date); }
   );
-  return { ok: true, date: date, week_of: weekOf, donations: res };
+  return { ok: true, date: date, week_of: weekOf, donations: res, replacedDeleted: replacedDeleted };
 }
 
 function syncExercise(ss, params) {
@@ -2200,13 +2237,20 @@ function syncExercise(ss, params) {
     };
   }).filter(function (r) { return !!r.member_name; });
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'AllianceExerciseScores', function (r) {
+      return String(r.exercise_id) === String(exId) || extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'exercise ' + date + ' -' + replacedDeleted);
+  }
   var sRes = upsertCompositeRows(ss, 'AllianceExerciseScores',
     ['member_name', 'rank', 'recorded_date', 'score', 'created_date', 'updated_date', 'id', 'alliance_id', 'exercise_id', 'member_id', 'created_by'],
     rows,
     function (r) { return String(r.exercise_id) + '|' + String(r.member_id || normalizeNameKey(r.member_name)); }
   );
 
-  return { ok: true, exercise_id: exId, date: date, scores: sRes };
+  return { ok: true, exercise_id: exId, date: date, scores: sRes, replacedDeleted: replacedDeleted };
 }
 
 function syncZombieSiege(ss, params) {
@@ -2257,25 +2301,48 @@ function syncZombieSiege(ss, params) {
     };
   }).filter(function (r) { return !!r.member_name; });
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, 'ZombieSiegeScores', function (r) {
+      return String(r.event_id) === String(evId) || extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'zombie_siege ' + date + ' -' + replacedDeleted);
+  }
   var sRes = upsertCompositeRows(ss, 'ZombieSiegeScores',
     ['member_name', 'recorded_date', 'waves_survived', 'is_perfect', 'power_level', 'ranking', 'created_date', 'updated_date', 'id', 'alliance_id', 'event_id', 'member_id', 'created_by'],
     rows,
     function (r) { return String(r.event_id) + '|' + String(r.member_id || normalizeNameKey(r.member_name)); }
   );
 
-  return { ok: true, event_id: evId, date: date, scores: sRes };
+  return { ok: true, event_id: evId, date: date, scores: sRes, replacedDeleted: replacedDeleted };
 }
 
 function syncDesertStorm(ss, params) {
   if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
   var date = extractDateOnly(params.date) || todayIso(ss);
-  var evId = (params.event && params.event.id) || params.event_id || makeId('ds');
-  var out = { ok: true, event_id: evId, date: date };
+  var evId = (params.event && params.event.id) || params.event_id || '';
+  if (!evId) {
+    var dsEvents = readSheetObjects(ss, 'DesertStormEvents');
+    for (var i = 0; i < dsEvents.length; i++) {
+      if (extractDateOnly(dsEvents[i].event_date) === date) {
+        evId = dsEvents[i].id;
+        break;
+      }
+    }
+    if (!evId) evId = makeId('ds');
+  }
+  var out = { ok: true, event_id: evId, date: date, replacedDeleted: 0 };
 
   if (params.event) {
     params.event.id = evId;
     params.event.event_date = params.event.event_date || date;
     out.event = entityUpsert(ss, { secret: params.secret, sheet: 'DesertStormEvents', record: params.event });
+  }
+  if (isReplaceDateFlag(params)) {
+    out.replacedDeleted = deleteRowsWhere(ss, 'DesertStormScores', function (r) {
+      return String(r.event_id) === String(evId) || extractDateOnly(r.recorded_date) === date;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'desert_storm ' + date + ' -' + out.replacedDeleted);
   }
   if (params.scores && params.scores.length) {
     var sRows = params.scores.map(function (s) {
@@ -2374,6 +2441,14 @@ function syncAllianceStar(ss, params) {
     });
   }
 
+  var replacedDeleted = 0;
+  if (isReplaceDateFlag(params)) {
+    replacedDeleted = deleteRowsWhere(ss, ALLIANCE_STAR_SHEET, function (r) {
+      return extractDateOnly(r.event_date) === eventDate;
+    });
+    logAdmin(ss, 'replace_date', 'ok', 'alliance_star ' + eventDate + ' -' + replacedDeleted);
+  }
+
   var res = upsertCompositeRows(ss, ALLIANCE_STAR_SHEET, ALLIANCE_STAR_HEADERS, rows,
     function (r) { return extractDateOnly(r.event_date) + '|' + String(r.award_key || '').trim().toLowerCase(); }
   );
@@ -2384,8 +2459,137 @@ function syncAllianceStar(ss, params) {
     week_of: weekOf,
     inserted: res.inserted,
     updated: res.updated,
-    total: res.inserted + res.updated
+    total: res.inserted + res.updated,
+    replacedDeleted: replacedDeleted
   };
+}
+
+function isReplaceDateFlag(params) {
+  return params && (
+    params.replaceDate === true || params.replaceDate === 'true' ||
+    params.replace_date === true || params.replace_date === 'true'
+  );
+}
+
+/**
+ * Fast batch delete: keeps non-matching rows in a single setValues() call and clears trailing cells
+ * (safe even when row 1 is frozen and all data rows are removed).
+ */
+function deleteRowsWhere(ss, sheetName, predicate) {
+  var sh = ss.getSheetByName(sheetName);
+  if (!sh) return 0;
+  var lastRow = sh.getLastRow();
+  if (lastRow < 2) return 0;
+  var info = readHeaderInfo(sh);
+  if (!info.width) return 0;
+
+  var existingRows = sh.getRange(2, 1, lastRow - 1, info.width).getValues();
+  var kept = [];
+  var deleted = 0;
+  for (var r = 0; r < existingRows.length; r++) {
+    var obj = {};
+    for (var c = 0; c < info.headers.length; c++) {
+      obj[info.headers[c]] = normalizeCell(existingRows[r][c], ss);
+    }
+    if (predicate(obj)) {
+      deleted++;
+    } else {
+      kept.push(existingRows[r]);
+    }
+  }
+  if (!deleted) return 0;
+
+  var clearCols = Math.max(info.width, sh.getLastColumn() || info.width);
+  if (kept.length) {
+    sh.getRange(2, 1, kept.length, info.width).setValues(kept);
+  }
+  sh.getRange(2 + kept.length, 1, deleted, clearCols).clearContent();
+  return deleted;
+}
+
+/**
+ * Admin: delete all recorded rows for a specific category + date (YYYY-MM-DD).
+ * Safe boundary: category "members" ONLY clears MemberPowerHistory snapshots and NEVER deletes Members profiles.
+ */
+function clearDateData(ss, params) {
+  if (!adminSecretOk(params.secret)) return { ok: false, error: 'unauthorized' };
+  var cat = String(params.category || '').trim().toLowerCase();
+  var date = extractDateOnly(params.date || params.event_date);
+  if (!cat || !date) return { ok: false, error: 'category and date (YYYY-MM-DD) are required' };
+
+  var deleted = 0;
+  var note = '';
+  if (cat === 'members') {
+    deleted = deleteRowsWhere(ss, 'MemberPowerHistory', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+    note = 'MemberPowerHistory cleared (Members profiles preserved)';
+  } else if (cat === 'kills') {
+    deleted = deleteRowsWhere(ss, 'KillScores', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+  } else if (cat === 'thp') {
+    deleted = deleteRowsWhere(ss, 'MemberTHPHistory', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+  } else if (cat === 'vs') {
+    deleted = deleteRowsWhere(ss, 'VSScores', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+  } else if (cat === 'donations') {
+    deleted = deleteRowsWhere(ss, 'Donations', function (r) {
+      return extractDateOnly(r.recorded_date) === date;
+    });
+  } else if (cat === 'exercise') {
+    var exIds = {};
+    var exEvents = readSheetObjects(ss, 'AllianceExercises');
+    for (var i = 0; i < exEvents.length; i++) {
+      if (extractDateOnly(exEvents[i].event_date) === date) exIds[String(exEvents[i].id)] = true;
+    }
+    deleted += deleteRowsWhere(ss, 'AllianceExerciseScores', function (r) {
+      return exIds[String(r.exercise_id)] || extractDateOnly(r.recorded_date) === date;
+    });
+    deleted += deleteRowsWhere(ss, 'AllianceExercises', function (r) {
+      return extractDateOnly(r.event_date) === date;
+    });
+  } else if (cat === 'zombie_siege') {
+    var zsIds = {};
+    var zsEvents = readSheetObjects(ss, 'ZombieSiegeEvents');
+    for (var j = 0; j < zsEvents.length; j++) {
+      if (extractDateOnly(zsEvents[j].event_date) === date) zsIds[String(zsEvents[j].id)] = true;
+    }
+    deleted += deleteRowsWhere(ss, 'ZombieSiegeScores', function (r) {
+      return zsIds[String(r.event_id)] || extractDateOnly(r.recorded_date) === date;
+    });
+    deleted += deleteRowsWhere(ss, 'ZombieSiegeEvents', function (r) {
+      return extractDateOnly(r.event_date) === date;
+    });
+  } else if (cat === 'desert_storm') {
+    var dsIds = {};
+    var dsEvents = readSheetObjects(ss, 'DesertStormEvents');
+    for (var k = 0; k < dsEvents.length; k++) {
+      if (extractDateOnly(dsEvents[k].event_date) === date) dsIds[String(dsEvents[k].id)] = true;
+    }
+    deleted += deleteRowsWhere(ss, 'DesertStormScores', function (r) {
+      return dsIds[String(r.event_id)] || extractDateOnly(r.recorded_date) === date;
+    });
+    deleted += deleteRowsWhere(ss, 'DesertStormEvents', function (r) {
+      return extractDateOnly(r.event_date) === date;
+    });
+  } else if (cat === 'alliance_star') {
+    deleted = deleteRowsWhere(ss, ALLIANCE_STAR_SHEET, function (r) {
+      return extractDateOnly(r.event_date) === date;
+    });
+  } else if (cat === 'trains') {
+    deleted = deleteRowsWhere(ss, 'TrainRosters', function (r) {
+      return extractDateOnly(r.train_date) === date;
+    });
+  } else {
+    return { ok: false, error: 'Unsupported category for clear_date_data: ' + cat };
+  }
+
+  logAdmin(ss, 'clear_date_data', 'ok', cat + ' ' + date + ' -' + deleted);
+  return { ok: true, category: cat, date: date, deleted: deleted, note: note };
 }
 
 /** Upsert rows using a composite key function (e.g. member_id|recorded_date). */

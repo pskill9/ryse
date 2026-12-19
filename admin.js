@@ -1174,20 +1174,70 @@
     });
   }
 
+  function syncOcrReplaceBtnState() {
+    const chk = $("#ocrReplaceDateChk");
+    const btn = $("#ocrSaveBtn");
+    if (!chk || !btn) return;
+    if (chk.checked) {
+      btn.textContent = "🗑️ Replace Day & Save";
+      btn.classList.remove("btn-primary");
+      btn.classList.add("btn-danger");
+    } else {
+      btn.textContent = "Save to Google Sheets";
+      btn.classList.remove("btn-danger");
+      btn.classList.add("btn-primary");
+    }
+  }
+
+  async function clearOcrDateData() {
+    const cat = $("#ocrCategory").value;
+    const date = $("#ocrDate").value || todayIso();
+    const catLabel = ($("#ocrCategory").selectedOptions[0] && $("#ocrCategory").selectedOptions[0].textContent) || cat;
+    const msg = cat === "members"
+      ? `Delete all saved Member Power History snapshots for ${date}?\n\n(Member profiles, timezones, positions, and avatars will NOT be deleted.)`
+      : `Permanently delete ALL saved ${catLabel} records for ${date} from Google Sheets?`;
+    if (!confirm(msg)) return;
+
+    const btn = $("#ocrClearDateBtn");
+    btn.disabled = true;
+    setStatus("#ocrStatus", `Clearing ${cat} records for ${date}…`);
+    try {
+      const res = await apiPost({ action: "clear_date_data", secret: state.secret, category: cat, date });
+      if (!res || !res.ok) throw new Error((res && res.error) || "Clear failed");
+      setStatus("#ocrStatus", `Cleared ${res.deleted} ${cat} row(s) for ${date}.${res.note ? " " + res.note : ""}`, "ok");
+      await loadAdminBaseData();
+    } catch (err) {
+      setStatus("#ocrStatus", "Clear error: " + (err.message || err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function saveOcrRows() {
     const rows = state.ocrRows.filter((r) => r.include);
     if (!rows.length) return;
     const cat = $("#ocrCategory").value;
     const date = $("#ocrDate").value || todayIso();
+    const replaceDate = !!($("#ocrReplaceDateChk") && $("#ocrReplaceDateChk").checked);
+
+    if (replaceDate) {
+      const catLabel = ($("#ocrCategory").selectedOptions[0] && $("#ocrCategory").selectedOptions[0].textContent) || cat;
+      const warn = cat === "members"
+        ? `REPLACE MODE: Delete all existing Member Power History snapshots for ${date} and replace with these ${rows.length} rows?\n\n(Member profiles, timezones, positions, and avatars are preserved.)`
+        : `REPLACE MODE: Permanently delete ALL existing ${catLabel} rows for ${date} and replace them with these ${rows.length} rows?`;
+      if (!confirm(warn)) return;
+    }
 
     $("#ocrSaveBtn").disabled = true;
-    setStatus("#ocrStatus", `Saving ${rows.length} rows to Google Sheets…`);
+    setStatus("#ocrStatus", replaceDate
+      ? `Replacing ${cat} data for ${date} (${rows.length} rows)…`
+      : `Saving ${rows.length} rows to Google Sheets…`);
 
     try {
       let res;
       if (cat === "members") {
         res = await apiPost({
-          action: "sync_members", secret: state.secret, date,
+          action: "sync_members", secret: state.secret, date, replaceDate,
           members: rows.map((r) => ({
             id: r.memberId,
             name: r.memberName,
@@ -1199,38 +1249,39 @@
         });
       } else if (cat === "kills") {
         res = await apiPost({
-          action: "sync_kills", secret: state.secret, date, author: state.who,
+          action: "sync_kills", secret: state.secret, date, replaceDate, author: state.who,
           entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, score: parseCompact(r.value) })),
         });
       } else if (cat === "thp") {
         res = await apiPost({
-          action: "sync_thp", secret: state.secret, date,
+          action: "sync_thp", secret: state.secret, date, replaceDate,
           entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, total_hero_power: parseCompact(r.value) })),
         });
       } else if (cat === "vs") {
         res = await apiPost({
-          action: "sync_vs", secret: state.secret, date, author: state.who,
+          action: "sync_vs", secret: state.secret, date, replaceDate, author: state.who,
           entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, score: parseCompact(r.value) })),
         });
       } else if (cat === "donations") {
         res = await apiPost({
-          action: "sync_donations", secret: state.secret, date, author: state.who,
+          action: "sync_donations", secret: state.secret, date, replaceDate, author: state.who,
           entries: rows.map((r) => ({ member_id: r.memberId, member_name: r.memberName, amount: parseCompact(r.value) })),
         });
       } else if (cat === "exercise") {
         res = await apiPost({
-          action: "sync_exercise", secret: state.secret, date, author: state.who,
+          action: "sync_exercise", secret: state.secret, date, replaceDate, author: state.who,
           entries: rows.map((r, i) => ({ member_id: r.memberId, member_name: r.memberName, rank: i + 1, score: parseCompact(r.value) })),
         });
       } else if (cat === "zombie_siege") {
         res = await apiPost({
-          action: "sync_zombie_siege", secret: state.secret, date, author: state.who,
+          action: "sync_zombie_siege", secret: state.secret, date, replaceDate, author: state.who,
           entries: rows.map((r, i) => ({ member_id: r.memberId, member_name: r.memberName, ranking: i + 1, waves_survived: Number(r.value) || 0, is_perfect: Number(r.value) >= 20 })),
         });
       } else if (cat === "alliance_star") {
         res = await apiPost({
           action: "sync_alliance_star",
           secret: state.secret,
+          replaceDate,
           event_number: state.ocrStarMeta.event_number || "",
           event_date: date,
           awards: rows.map((r) => ({
@@ -1245,7 +1296,13 @@
         });
       }
       if (!res || !res.ok) throw new Error((res && res.error) || "Sync failed");
-      setStatus("#ocrStatus", `Saved ${rows.length} ${cat} records for ${date} to Google Sheets!`, "ok");
+      setStatus("#ocrStatus", replaceDate
+        ? `Replaced ${cat} for ${date} (deleted ${res.replacedDeleted || 0} old row(s), saved ${rows.length} new row(s))!`
+        : `Saved ${rows.length} ${cat} records for ${date} to Google Sheets!`, "ok");
+      if ($("#ocrReplaceDateChk")) {
+        $("#ocrReplaceDateChk").checked = false;
+        syncOcrReplaceBtnState();
+      }
       $("#ocrPreviewPanel").classList.add("hidden");
       $("#ocrInput").value = "";
       await loadAdminBaseData();
@@ -2106,6 +2163,8 @@
     $("#ocrParseBtn").onclick = parseOcrText;
     $("#ocrClearBtn").onclick = () => { $("#ocrInput").value = ""; $("#ocrPreviewPanel").classList.add("hidden"); setStatus("#ocrStatus", ""); };
     $("#ocrSaveBtn").onclick = saveOcrRows;
+    if ($("#ocrReplaceDateChk")) $("#ocrReplaceDateChk").onchange = syncOcrReplaceBtnState;
+    if ($("#ocrClearDateBtn")) $("#ocrClearDateBtn").onclick = clearOcrDateData;
 
     // Roster & Mass Edit
     $("#adminRosterSearch").addEventListener("input", renderMassEditTable);
