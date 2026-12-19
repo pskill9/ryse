@@ -1374,18 +1374,61 @@
       }
       const ev = events.find((e) => e.id === sel.value) || events[0];
       if (!ev) return;
-      $("#dsStats").innerHTML = `
-        <div class="stat-card gold"><div class="stat-label">Team A (${esc(ev.team_a_result || "—")})</div><div class="stat-val">${fmtCompact(Number(ev.team_a_final_score || ev.team_a_total) || 0)}</div><div class="stat-sub">vs ${esc(ev.team_a_opponent_tag || "—")} ${esc(ev.team_a_opponent_name || "")}</div></div>
-        <div class="stat-card"><div class="stat-label">Team B (${esc(ev.team_b_result || "—")})</div><div class="stat-val">${fmtCompact(Number(ev.team_b_final_score || ev.team_b_total) || 0)}</div><div class="stat-sub">vs ${esc(ev.team_b_opponent_tag || "—")} ${esc(ev.team_b_opponent_name || "")}</div></div>
-      `;
+
       const scores = (mod.scores || []).filter((s) => s.event_id === ev.id).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
-      $("#dsScoreTable tbody").innerHTML = scores.map((s) => `<tr>
-        <td><span class="pill-tag pill-info">${esc(s.team || "—")}</span></td>
+      const isTeamA = (t) => /\ba\b/i.test(String(t || "")) || String(t || "").trim().toUpperCase() === "A" || String(t || "").toLowerCase().includes("team a");
+      const isTeamB = (t) => /\bb\b/i.test(String(t || "")) || String(t || "").trim().toUpperCase() === "B" || String(t || "").toLowerCase().includes("team b");
+      const teamA = scores.filter((s) => isTeamA(s.team));
+      const teamB = scores.filter((s) => isTeamB(s.team));
+
+      const sumA = teamA.reduce((acc, s) => acc + (Number(s.score) || 0), 0);
+      const sumB = teamB.reduce((acc, s) => acc + (Number(s.score) || 0), 0);
+
+      const fmtTeamCard = (label, gold, resRaw, finalScore, teamTotal, oppTag, oppName, sumPts, count) => {
+        const resClean = String(resRaw || "").trim();
+        const showRes = resClean && resClean.toLowerCase() !== "pending";
+        const recorded = Number(finalScore || teamTotal) || 0;
+        const displayVal = recorded || sumPts;
+        const oppStr = (oppTag || oppName) ? `vs ${esc(oppTag || "")} ${esc(oppName || "")}`.trim() : "";
+        const subParts = [];
+        if (oppStr) subParts.push(oppStr);
+        subParts.push(`${count} player${count === 1 ? "" : "s"}${recorded ? "" : " · Player pts total"}`);
+        const resTag = showRes
+          ? ` <span class="pill-tag ${resClean.toLowerCase() === "win" ? "pill-pass" : "pill-fail"}">${esc(resClean.toUpperCase())}</span>`
+          : "";
+        return `<div class="stat-card${gold ? " gold" : ""}">
+          <div class="stat-label">${esc(label)}${resTag}</div>
+          <div class="stat-val">${fmtCompact(displayVal)}</div>
+          <div class="stat-sub">${subParts.join(" · ")}</div>
+        </div>`;
+      };
+
+      $("#dsStats").innerHTML =
+        fmtTeamCard("Team A", true, ev.team_a_result, ev.team_a_final_score, ev.team_a_total, ev.team_a_opponent_tag, ev.team_a_opponent_name, sumA, teamA.length) +
+        fmtTeamCard("Team B", false, ev.team_b_result, ev.team_b_final_score, ev.team_b_total, ev.team_b_opponent_tag, ev.team_b_opponent_name, sumB, teamB.length);
+
+      const renderTeamRows = (list) => list.map((s, i) => `<tr>
+        <td class="num">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</td>
         <td><span class="cmd-cell">${avatarHtml(s.member_name)}<strong>${esc(s.member_name)}</strong></span></td>
         <td class="num">${fmtCompact(Number(s.score) || 0)}</td>
       </tr>`).join("") || `<tr><td colspan="3" class="muted">No scores logged.</td></tr>`;
 
+      $("#dsTeamAHeading").textContent = `🏜️ Team A (${teamA.length} players · ${fmtCompact(sumA)} pts)`;
+      $("#dsTeamBHeading").textContent = `🏜️ Team B (${teamB.length} players · ${fmtCompact(sumB)} pts)`;
+      $("#dsTeamATable tbody").innerHTML = renderTeamRows(teamA);
+      $("#dsTeamBTable tbody").innerHTML = renderTeamRows(teamB);
+
+      $("#dsCombinedHeading").textContent = `🏆 Combined Leaderboard (${scores.length} players · ${fmtCompact(sumA + sumB)} pts)`;
+      $("#dsScoreTable tbody").innerHTML = scores.map((s, i) => `<tr>
+        <td class="num">${i + 1}</td>
+        <td><span class="pill-tag ${isTeamA(s.team) ? "pill-pass" : "pill-info"}">${esc(s.team || "—")}</span></td>
+        <td><span class="cmd-cell">${avatarHtml(s.member_name)}<strong>${esc(s.member_name)}</strong></span></td>
+        <td class="num">${fmtCompact(Number(s.score) || 0)}</td>
+      </tr>`).join("") || `<tr><td colspan="4" class="muted">No scores logged.</td></tr>`;
+
       const assigns = (mod.assignments || []).filter((a) => a.event_id === ev.id);
+      const mapPanel = $("#dsMapPanel");
+      if (mapPanel) mapPanel.classList.toggle("hidden", assigns.length === 0);
       $("#dsMapTable tbody").innerHTML = assigns.map((a) => `<tr>
         <td><span class="pill-tag pill-info">${esc(a.team || "—")}</span></td>
         <td>${esc(a.phase || "—")}</td>

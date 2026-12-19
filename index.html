@@ -405,21 +405,35 @@
         <select id="dsEventSelect" aria-label="Desert Storm date"></select>
       </div>
       <div class="stat-row" id="dsStats"></div>
-      <div class="grid-2">
+      <div class="grid-2" style="margin-bottom:16px;">
         <div class="panel table-wrap">
-          <h3 class="panel-label">Team &amp; Player Scores</h3>
-          <table class="data-table" id="dsScoreTable">
-            <thead><tr><th>Team</th><th>Commander</th><th class="num">Score</th></tr></thead>
+          <h3 class="panel-label" id="dsTeamAHeading">🏜️ Team A</h3>
+          <table class="data-table" id="dsTeamATable">
+            <thead><tr><th class="num">#</th><th>Commander</th><th class="num">Score</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
         <div class="panel table-wrap">
-          <h3 class="panel-label">Map / Zone Assignments</h3>
-          <table class="data-table" id="dsMapTable">
-            <thead><tr><th>Team</th><th>Phase</th><th>Zone</th><th>Commander</th></tr></thead>
+          <h3 class="panel-label" id="dsTeamBHeading">🏜️ Team B</h3>
+          <table class="data-table" id="dsTeamBTable">
+            <thead><tr><th class="num">#</th><th>Commander</th><th class="num">Score</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
+      </div>
+      <div class="panel table-wrap" style="margin-bottom:16px;">
+        <h3 class="panel-label" id="dsCombinedHeading">🏆 Combined Leaderboard (Team A + Team B)</h3>
+        <table class="data-table" id="dsScoreTable">
+          <thead><tr><th class="num">#</th><th>Team</th><th>Commander</th><th class="num">Score</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="panel table-wrap" id="dsMapPanel">
+        <h3 class="panel-label">Map / Zone Assignments</h3>
+        <table class="data-table" id="dsMapTable">
+          <thead><tr><th>Team</th><th>Phase</th><th>Zone</th><th>Commander</th></tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
     </div>
 
