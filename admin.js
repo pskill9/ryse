@@ -44,7 +44,7 @@
 
   let trainEngine = null;
   async function getTrainEngine() {
-    if (!trainEngine) trainEngine = await import("./trains-engine.js");
+    if (!trainEngine) trainEngine = await import("./trains-engine.js?v=20261220");
     return trainEngine;
   }
 
