@@ -661,14 +661,30 @@ export function generateWeeklyTrainSchedule({
       { dayOffset: 6, trainNum: 2, conductor: satR5, cCriteria: "Alliance Leader (R5)", vip: satV2, vCriteria: "R4 Randomizer", isRandomV: true }
     );
   } else {
-    // ================= REST WEEK (14 TRAINS) =================
-    // Sunday is ALWAYS the same as Competition Week:
-    //   Sun T1 (12:00): DS A #1 / DS A Randomizer
-    //   Sun T2 (18:00): DS B #1 / DS B Randomizer
+    // ================= REST WEEK (14 TRAINS — Official RYsE Trains.xlsx Template) =================
+    // T1 (12:00 Server):
+    //   Sun: DS A #1              / DS A Randomizer (TZ-matched)
+    //   Mon: Alliance Leader (R5) / R4 #5  (R4 #5..#10 TZ-optimized across Mon–Sat T1)
+    //   Tue: Warlord (R4)         / R4 #6
+    //   Wed: Recruiter (R4)       / R4 #7
+    //   Thu: Muse (R4)            / R4 #8
+    //   Fri: Butler (R4)          / R4 #9
+    //   Sat: R3 Randomizer        / R4 #10
+    //
+    // T2 (18:00 Server):
+    //   Sun: DS B #1              / DS B Randomizer (TZ-matched)
+    //   Mon: DS A #2              / DS A #4
+    //   Tue: DS B #2              / DS B #4
+    //   Wed: Donations #1         / Donations #3 (TZ-paired across Wed–Thu Donations #3/#4)
+    //   Thu: Donations #2         / Donations #4
+    //   Fri: DS A #3              / R3 Randomizer (TZ-matched)
+    //   Sat: DS B #3              / R3 Randomizer (TZ-matched)
+
+    // 1. Sunday Conductors: DS A #1, DS B #1
     const sunC1 = dsACur.next();
     const sunC2 = dsBCur.next();
 
-    // Mon–Sat Conductors: Alliance Leader (R5), Warlord, Recruiter, Muse, Butler, R4 #5..#8, MVP, 2x R3 Randomizer
+    // 2. Mon–Fri T1 Leadership Conductors (R5 + 4 named officers)
     const usedOfficerIds = new Set();
     const resolveOfficer = (id) => {
       const m = id ? memberIndex.resolve(id, "") : null;
@@ -691,119 +707,118 @@ export function generateWeeklyTrainSchedule({
     const muse = resolveOfficer(officers.muse);
     const butler = resolveOfficer(officers.butler);
 
-    // Remaining 4 active R4s -> R4 #5..#8 (fallback to top eligible R3 if <4 remain)
+    // 3. Remaining 6 active R4s -> R4 #5..#10 (fallback to top eligible R3 if <6 active R4s exist)
     const remainingR4s = [];
     for (const r4 of activeR4s) {
-      if (remainingR4s.length >= 4) break;
+      if (remainingR4s.length >= 6) break;
       if (usedOfficerIds.has(r4.id) || !canUse(r4)) continue;
       usedOfficerIds.add(r4.id);
       remainingR4s.push(markUsed(r4));
     }
     for (const r3 of activeR3s) {
-      if (remainingR4s.length >= 4) break;
+      if (remainingR4s.length >= 6) break;
       if (!canUse(r3)) continue;
       remainingR4s.push(markUsed(r3));
     }
 
-    // Reserve fixed Mon–Sat VIPs: DS A #2..#4, DS B #2..#4, Donations #1..#6, and Fri T2 Conductor MVP
-    const dsA2 = dsACur.next(r5Lead?.id);
-    const dsB2 = dsBCur.next(warlord?.id);
-    const dsA3 = dsACur.next(recruiter?.id);
-    const dsB3 = dsBCur.next(muse?.id);
-    const dsA4 = dsACur.next(butler?.id);
-    const dsB4 = dsBCur.next();
+    // 4. T2 Performance Slots: DS A #2..#4, DS B #2..#4, Donations #1..#4
+    const dsA2 = dsACur.next();
+    const dsA3 = dsACur.next();
+    const dsA4 = dsACur.next(dsA2.mem?.id);
 
-    const mvpMem = lb.starMap.mvp;
-    const friMvp = canUse(mvpMem)
-      ? { mem: markUsed(mvpMem), label: "MVP (Alliance Star)" }
-      : { mem: vsCur.next().mem, label: "MVP fallback (VS #1)" };
+    const dsB2 = dsBCur.next();
+    const dsB3 = dsBCur.next();
+    const dsB4 = dsBCur.next(dsB2.mem?.id);
 
-    const donTop6 = donCur.peekMany(6); // Donations #1..#6
+    const don1 = donCur.next();
+    const don2 = donCur.next();
+    const don3 = donCur.next();
+    const don4 = donCur.next();
 
-    // TZ-optimize which of R4 #5..#8 pairs with Wed T2 (DS B #4) vs Thu–Fri Donations VIPs (with MVP),
-    // leaving the remaining 2 Donations VIPs for Saturday T1 & T2 with TZ-matched R3 Randomizer Conductors.
-    const r4Pool4 = remainingR4s.slice(0, 4);
-    let bestRestCost = Infinity;
-    let bestWedR4 = null;
-    let bestDonAssign = null;
-    let bestSatDons = null;
+    // TZ-optimize Donations #3/#4 pairing with Donations #1/#2 (keep #1/#3 & #2/#4 on ties)
+    const donVips = [don3, don4];
+    const donMatch = optimalBipartiteMatch(
+      [don1.mem, don2.mem],
+      donVips.map((x) => x.mem),
+      (i, j) => (i === j ? 0 : 0.1)
+    );
+    const wedDonVip = donVips[donMatch[0]?.rightIdx ?? 0] || don3;
+    const thuDonVip = donVips[donMatch[1]?.rightIdx ?? 1] || don4;
 
-    function combos(arr, k) {
-      if (k === 0) return [[]];
-      if (arr.length < k) return [];
-      const [h, ...t] = arr;
-      return [...combos(t, k - 1).map((c) => [h, ...c]), ...combos(t, k)];
-    }
+    // 5. TZ-optimize which 5 of R4 #5..#10 pair with [R5, Warlord, Recruiter, Muse, Butler] on Mon–Fri T1,
+    //    putting the 6th R4 on Sat T1 (paired with a TZ-matched R3 Randomizer Conductor)
+    const leaders5 = [
+      { mem: r5Lead, label: "Alliance Leader (R5)" },
+      { mem: warlord, label: "Warlord (R4)" },
+      { mem: recruiter, label: "Recruiter (R4)" },
+      { mem: muse, label: "Muse (R4)" },
+      { mem: butler, label: "Butler (R4)" },
+    ];
+    const r4Pool6 = remainingR4s.slice(0, 6);
+    let bestLeadCost = Infinity;
+    let bestLeadAssign = null;
+    let bestSatR4 = null;
 
-    const r4Indices = r4Pool4.map((_, i) => i);
-    const wedChoices = r4Indices.length ? r4Indices : [-1];
-    const donIndices = donTop6.map((_, i) => i);
-    const donSubsets4 = donIndices.length >= 4 ? combos(donIndices, 4) : [donIndices];
-
-    for (const wedIdx of wedChoices) {
-      const wedR4 = wedIdx >= 0 ? r4Pool4[wedIdx] : null;
-      const donR4s = r4Indices.filter((i) => i !== wedIdx).map((i) => r4Pool4[i]);
-      const wedCost = tzCost(wedR4?.offset, dsB4.mem?.offset) + (wedR4 && dsB4.mem && wedR4.id === dsB4.mem.id ? 1000 : 0);
-      if (wedCost >= bestRestCost) continue;
-
-      const thuFriConductors = [...donR4s, friMvp.mem];
-      for (const donIdx4 of donSubsets4) {
-        const chosen4 = donIdx4.map((i) => donTop6[i]);
-        const donMatch = optimalBipartiteMatch(thuFriConductors, chosen4.map((x) => x.mem));
-        const donCost = donMatch.reduce((s, p) => s + tzCost(p.left?.offset, p.right?.offset) + (p.left && p.right && p.left.id === p.right.id ? 1000 : 0), 0);
-        if (wedCost + donCost < bestRestCost) {
-          bestRestCost = wedCost + donCost;
-          bestWedR4 = wedR4;
-          bestDonAssign = donMatch.map((p, idx) => {
-            const vObj = chosen4.find((v) => v.mem && p.right && v.mem.id === p.right.id) || { mem: p.right, label: "Donations VIP" };
-            return {
-              conductor: p.left,
-              cCriteria: idx === donMatch.length - 1 ? friMvp.label : `R4 #${6 + idx}`,
-              vip: vObj.mem,
-              vCriteria: vObj.label,
-            };
-          });
-          bestSatDons = donIndices.filter((i) => !donIdx4.includes(i)).map((i) => donTop6[i]);
-        }
+    const satChoices = r4Pool6.length >= 6 ? r4Pool6.map((_, i) => i) : [-1];
+    for (const satIdx of satChoices) {
+      const satR4 = satIdx >= 0 ? r4Pool6[satIdx] : null;
+      const monFriR4s = r4Pool6.filter((_, i) => i !== satIdx);
+      while (monFriR4s.length < 5) monFriR4s.push(null);
+      const match = optimalBipartiteMatch(leaders5.map((x) => x.mem), monFriR4s);
+      const cost = match.reduce(
+        (s, p) => s + tzCost(p.left?.offset, p.right?.offset) + (p.left && p.right && p.left.id === p.right.id ? 1000 : 0),
+        0
+      );
+      if (cost < bestLeadCost) {
+        bestLeadCost = cost;
+        bestLeadAssign = match.map((p, idx) => ({
+          conductor: leaders5[idx].mem,
+          cCriteria: leaders5[idx].label,
+          vip: p.right || null,
+          vCriteria: `R4 #${5 + idx}`,
+        }));
+        bestSatR4 = satR4;
       }
     }
+    const leadPairs = bestLeadAssign || leaders5.map((l, idx) => ({
+      conductor: l.mem,
+      cCriteria: l.label,
+      vip: r4Pool6[idx] || null,
+      vCriteria: `R4 #${5 + idx}`,
+    }));
 
-    const wedT2 = { conductor: bestWedR4, cCriteria: "R4 #5", vip: dsB4.mem, vCriteria: dsB4.label };
-    const donAssignArr = bestDonAssign || [];
-    const thuT1 = donAssignArr[0] || { conductor: null, cCriteria: "R4 #6", vip: null, vCriteria: "Donations" };
-    const thuT2 = donAssignArr[1] || { conductor: null, cCriteria: "R4 #7", vip: null, vCriteria: "Donations" };
-    const friT1 = donAssignArr[2] || { conductor: null, cCriteria: "R4 #8", vip: null, vCriteria: "Donations" };
-    const friT2 = donAssignArr[3] || { conductor: friMvp.mem, cCriteria: friMvp.label, vip: null, vCriteria: "Donations" };
-
-    // Fill Randomizer slots AFTER fixed slots are reserved so 0-slot preference & 2x/week cap are respected
+    // 6. Fill all 5 Randomizer slots AFTER fixed slots are reserved (0-slot preference & 2x/week cap!)
     const dsAPool = lb.dsARanked.length ? lb.dsARanked.map((x) => x.mem) : activeR3s;
     const dsBPool = lb.dsBRanked.length ? lb.dsBRanked.map((x) => x.mem) : activeR3s;
+
     const sunV1 = markUsed(pickTzRandomizer(dsAPool, sunC1.mem, usage, maxPerWeek, rng));
     const sunV2 = markUsed(pickTzRandomizer(dsBPool, sunC2.mem, usage, maxPerWeek, rng));
-
-    // Saturday T1 & T2: VIPs = remaining 2 Donations #1..#6, Conductors = TZ-matched R3 Randomizers
-    const satDon1 = (bestSatDons || [])[0] || { mem: null, label: "Donations #3" };
-    const satDon2 = (bestSatDons || [])[1] || { mem: null, label: "Donations #6" };
-    const satC1 = markUsed(pickTzRandomizer(activeR3s, satDon1.mem, usage, maxPerWeek, rng));
-    const satC2 = markUsed(pickTzRandomizer(activeR3s, satDon2.mem, usage, maxPerWeek, rng));
-    const satT1 = { conductor: satC1, cCriteria: "R3 Randomizer", vip: satDon1.mem, vCriteria: satDon1.label, isRandomC: true };
-    const satT2 = { conductor: satC2, cCriteria: "R3 Randomizer", vip: satDon2.mem, vCriteria: satDon2.label, isRandomC: true };
+    const satC1 = markUsed(pickTzRandomizer(activeR3s, bestSatR4, usage, maxPerWeek, rng));
+    const friV2 = markUsed(pickTzRandomizer(activeR3s, dsA3.mem, usage, maxPerWeek, rng));
+    const satV2 = markUsed(pickTzRandomizer(activeR3s, dsB3.mem, usage, maxPerWeek, rng));
 
     slots.push(
+      // Sunday
       { dayOffset: 0, trainNum: 1, conductor: sunC1.mem, cCriteria: sunC1.label, vip: sunV1, vCriteria: "DS A Randomizer", isRandomV: true },
       { dayOffset: 0, trainNum: 2, conductor: sunC2.mem, cCriteria: sunC2.label, vip: sunV2, vCriteria: "DS B Randomizer", isRandomV: true },
-      { dayOffset: 1, trainNum: 1, conductor: r5Lead, cCriteria: "Alliance Leader (R5)", vip: dsA2.mem, vCriteria: dsA2.label },
-      { dayOffset: 1, trainNum: 2, conductor: warlord, cCriteria: "Warlord (R4)", vip: dsB2.mem, vCriteria: dsB2.label },
-      { dayOffset: 2, trainNum: 1, conductor: recruiter, cCriteria: "Recruiter (R4)", vip: dsA3.mem, vCriteria: dsA3.label },
-      { dayOffset: 2, trainNum: 2, conductor: muse, cCriteria: "Muse (R4)", vip: dsB3.mem, vCriteria: dsB3.label },
-      { dayOffset: 3, trainNum: 1, conductor: butler, cCriteria: "Butler (R4)", vip: dsA4.mem, vCriteria: dsA4.label },
-      { dayOffset: 3, trainNum: 2, ...wedT2 },
-      { dayOffset: 4, trainNum: 1, ...thuT1 },
-      { dayOffset: 4, trainNum: 2, ...thuT2 },
-      { dayOffset: 5, trainNum: 1, ...friT1 },
-      { dayOffset: 5, trainNum: 2, ...friT2 },
-      { dayOffset: 6, trainNum: 1, ...satT1 },
-      { dayOffset: 6, trainNum: 2, ...satT2 }
+      // Monday
+      { dayOffset: 1, trainNum: 1, ...leadPairs[0] },
+      { dayOffset: 1, trainNum: 2, conductor: dsA2.mem, cCriteria: dsA2.label, vip: dsA4.mem, vCriteria: dsA4.label },
+      // Tuesday
+      { dayOffset: 2, trainNum: 1, ...leadPairs[1] },
+      { dayOffset: 2, trainNum: 2, conductor: dsB2.mem, cCriteria: dsB2.label, vip: dsB4.mem, vCriteria: dsB4.label },
+      // Wednesday
+      { dayOffset: 3, trainNum: 1, ...leadPairs[2] },
+      { dayOffset: 3, trainNum: 2, conductor: don1.mem, cCriteria: don1.label, vip: wedDonVip.mem, vCriteria: wedDonVip.label },
+      // Thursday
+      { dayOffset: 4, trainNum: 1, ...leadPairs[3] },
+      { dayOffset: 4, trainNum: 2, conductor: don2.mem, cCriteria: don2.label, vip: thuDonVip.mem, vCriteria: thuDonVip.label },
+      // Friday
+      { dayOffset: 5, trainNum: 1, ...leadPairs[4] },
+      { dayOffset: 5, trainNum: 2, conductor: dsA3.mem, cCriteria: dsA3.label, vip: friV2, vCriteria: "R3 Randomizer", isRandomV: true },
+      // Saturday
+      { dayOffset: 6, trainNum: 1, conductor: satC1, cCriteria: "R3 Randomizer", vip: bestSatR4, vCriteria: "R4 #10", isRandomC: true },
+      { dayOffset: 6, trainNum: 2, conductor: dsB3.mem, cCriteria: dsB3.label, vip: satV2, vCriteria: "R3 Randomizer", isRandomV: true }
     );
   }
 
