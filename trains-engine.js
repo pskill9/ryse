@@ -610,19 +610,25 @@ export function generateWeeklyTrainSchedule({
     // Exact 8x8 global min-ΔTZ matching across Tue–Fri!
     // Small +0.4h tie-breaker keeps VIPs in their natural block (Tue–Wed vs Thu–Fri)
     // unless a cross-day swap genuinely improves timezone alignment!
+    const tueFriSlotDays = ["Tue T1", "Tue T2", "Wed T1", "Wed T2", "Thu T1", "Thu T2", "Fri T1", "Fri T2"];
+    const tueFriDefaultVips = ["Donations #3", "Donations #4", "Donations #5", "Donations #6", "VS #6", "VS #7", "VS #8", "VS #9"];
     const tueFriMatches = optimalBipartiteMatch(
       tueFriConductors.map((x) => x.mem),
       tueFriVips.map((x) => x.mem),
       (i, j) => {
         const condBlock = i < 4 ? 0 : 1;
         const vipBlock = tueFriVips[j] ? tueFriVips[j].homeBlock : condBlock;
-        return condBlock === vipBlock ? 0 : 0.4;
+        return condBlock === vipBlock ? (i === j ? 0 : 0.05) : 0.4;
       }
     );
     const tueFriPairs = tueFriConductors.map((cObj, i) => {
       const m = tueFriMatches[i];
-      const vObj = (m && tueFriVips[m.rightIdx]) || { mem: null, label: "VIP (unfilled)" };
-      return { conductor: cObj.mem, cCriteria: cObj.label, vip: vObj.mem, vCriteria: vObj.label };
+      const rIdx = m ? m.rightIdx : i;
+      const vObj = tueFriVips[rIdx] || { mem: null, label: "VIP (unfilled)" };
+      const tzShuffleNote = rIdx !== i
+        ? `TZ-Swapped (default: ${tueFriDefaultVips[i]} · from ${tueFriSlotDays[rIdx]})`
+        : "";
+      return { conductor: cObj.mem, cCriteria: cObj.label, vip: vObj.mem, vCriteria: vObj.label, tzShuffleNote };
     });
 
     // Saturday T2 Conductor: Alliance Leader (R5)
@@ -742,8 +748,11 @@ export function generateWeeklyTrainSchedule({
       donVips.map((x) => x.mem),
       (i, j) => (i === j ? 0 : 0.1)
     );
+    const donSwapped = (donMatch[0]?.rightIdx ?? 0) !== 0;
     const wedDonVip = donVips[donMatch[0]?.rightIdx ?? 0] || don3;
     const thuDonVip = donVips[donMatch[1]?.rightIdx ?? 1] || don4;
+    const wedDonShuffleNote = donSwapped ? "TZ-Swapped (default: Donations #3 · from Thu T2)" : "";
+    const thuDonShuffleNote = donSwapped ? "TZ-Swapped (default: Donations #4 · from Wed T2)" : "";
 
     // 5. TZ-optimize which 5 of R4 #5..#10 pair with [R5, Warlord, Recruiter, Muse, Butler] on Mon–Fri T1,
     //    putting the 6th R4 on Sat T1 (paired with a TZ-matched R3 Randomizer Conductor)
@@ -754,30 +763,47 @@ export function generateWeeklyTrainSchedule({
       { mem: muse, label: "Muse (R4)" },
       { mem: butler, label: "Butler (R4)" },
     ];
+    const r4SlotDays = ["Mon T1", "Tue T1", "Wed T1", "Thu T1", "Fri T1", "Sat T1"];
     const r4Pool6 = remainingR4s.slice(0, 6);
     let bestLeadCost = Infinity;
     let bestLeadAssign = null;
     let bestSatR4 = null;
+    let bestSatOrigIdx = 5;
 
     const satChoices = r4Pool6.length >= 6 ? r4Pool6.map((_, i) => i) : [-1];
     for (const satIdx of satChoices) {
       const satR4 = satIdx >= 0 ? r4Pool6[satIdx] : null;
-      const monFriR4s = r4Pool6.filter((_, i) => i !== satIdx);
-      while (monFriR4s.length < 5) monFriR4s.push(null);
-      const match = optimalBipartiteMatch(leaders5.map((x) => x.mem), monFriR4s);
-      const cost = match.reduce(
+      const monFriEntries = r4Pool6
+        .map((mem, origIdx) => ({ mem, origIdx }))
+        .filter((x) => x.origIdx !== satIdx);
+      while (monFriEntries.length < 5) monFriEntries.push({ mem: null, origIdx: monFriEntries.length });
+      const match = optimalBipartiteMatch(
+        leaders5.map((x) => x.mem),
+        monFriEntries.map((x) => x.mem),
+        (i, j) => (monFriEntries[j].origIdx === i ? 0 : 0.05)
+      );
+      const satTieBreak = satIdx >= 0 && satIdx !== 5 ? 0.05 : 0;
+      const cost = satTieBreak + match.reduce(
         (s, p) => s + tzCost(p.left?.offset, p.right?.offset) + (p.left && p.right && p.left.id === p.right.id ? 1000 : 0),
         0
       );
       if (cost < bestLeadCost) {
         bestLeadCost = cost;
-        bestLeadAssign = match.map((p, idx) => ({
-          conductor: leaders5[idx].mem,
-          cCriteria: leaders5[idx].label,
-          vip: p.right || null,
-          vCriteria: `R4 #${5 + idx}`,
-        }));
+        bestLeadAssign = match.map((p, idx) => {
+          const entry = monFriEntries[p.rightIdx] || { mem: null, origIdx: idx };
+          const tzShuffleNote = entry.mem && entry.origIdx !== idx
+            ? `TZ-Swapped (R4 moved from ${r4SlotDays[entry.origIdx]} for TZ)`
+            : "";
+          return {
+            conductor: leaders5[idx].mem,
+            cCriteria: leaders5[idx].label,
+            vip: entry.mem || null,
+            vCriteria: `R4 #${5 + idx}`,
+            tzShuffleNote,
+          };
+        });
         bestSatR4 = satR4;
+        bestSatOrigIdx = satIdx >= 0 ? satIdx : 5;
       }
     }
     const leadPairs = bestLeadAssign || leaders5.map((l, idx) => ({
@@ -785,7 +811,11 @@ export function generateWeeklyTrainSchedule({
       cCriteria: l.label,
       vip: r4Pool6[idx] || null,
       vCriteria: `R4 #${5 + idx}`,
+      tzShuffleNote: "",
     }));
+    const satR4ShuffleNote = bestSatR4 && bestSatOrigIdx !== 5
+      ? `TZ-Swapped (R4 moved from ${r4SlotDays[bestSatOrigIdx]} for TZ)`
+      : "";
 
     // 6. Fill all 5 Randomizer slots AFTER fixed slots are reserved (0-slot preference & 2x/week cap!)
     const dsAPool = lb.dsARanked.length ? lb.dsARanked.map((x) => x.mem) : activeR3s;
@@ -809,15 +839,15 @@ export function generateWeeklyTrainSchedule({
       { dayOffset: 2, trainNum: 2, conductor: dsB2.mem, cCriteria: dsB2.label, vip: dsB4.mem, vCriteria: dsB4.label },
       // Wednesday
       { dayOffset: 3, trainNum: 1, ...leadPairs[2] },
-      { dayOffset: 3, trainNum: 2, conductor: don1.mem, cCriteria: don1.label, vip: wedDonVip.mem, vCriteria: wedDonVip.label },
+      { dayOffset: 3, trainNum: 2, conductor: don1.mem, cCriteria: don1.label, vip: wedDonVip.mem, vCriteria: wedDonVip.label, tzShuffleNote: wedDonShuffleNote },
       // Thursday
       { dayOffset: 4, trainNum: 1, ...leadPairs[3] },
-      { dayOffset: 4, trainNum: 2, conductor: don2.mem, cCriteria: don2.label, vip: thuDonVip.mem, vCriteria: thuDonVip.label },
+      { dayOffset: 4, trainNum: 2, conductor: don2.mem, cCriteria: don2.label, vip: thuDonVip.mem, vCriteria: thuDonVip.label, tzShuffleNote: thuDonShuffleNote },
       // Friday
       { dayOffset: 5, trainNum: 1, ...leadPairs[4] },
       { dayOffset: 5, trainNum: 2, conductor: dsA3.mem, cCriteria: dsA3.label, vip: friV2, vCriteria: "R3 Randomizer", isRandomV: true },
       // Saturday
-      { dayOffset: 6, trainNum: 1, conductor: satC1, cCriteria: "R3 Randomizer", vip: bestSatR4, vCriteria: "R4 #10", isRandomC: true },
+      { dayOffset: 6, trainNum: 1, conductor: satC1, cCriteria: "R3 Randomizer", vip: bestSatR4, vCriteria: "R4 #10", isRandomC: true, tzShuffleNote: satR4ShuffleNote },
       { dayOffset: 6, trainNum: 2, conductor: dsB3.mem, cCriteria: dsB3.label, vip: satV2, vCriteria: "R3 Randomizer", isRandomV: true }
     );
   }
@@ -841,6 +871,7 @@ export function generateWeeklyTrainSchedule({
       vCriteria: s.vCriteria,
       isRandomC: !!s.isRandomC,
       isRandomV: !!s.isRandomV,
+      tzShuffleNote: s.tzShuffleNote || "",
     });
   });
 
@@ -882,6 +913,7 @@ export function buildTrainItem({
   vCriteria,
   isRandomC = false,
   isRandomV = false,
+  tzShuffleNote = "",
 }) {
   const diff = tzCircularDiff(conductor ? conductor.offset : null, vip ? vip.offset : null);
   const tzNote = diff === null ? "TZ N/A" : diff === 0 ? "Same TZ" : `ΔTZ ±${diff}h`;
@@ -889,6 +921,7 @@ export function buildTrainItem({
   const cName = conductor ? conductor.name : "";
   const vName = vip ? vip.name : "";
   const mmddyy = fmtMmDdYy(dt);
+  const baseNotes = `${templateLabel} | C: ${cCriteria} | VIP: ${vCriteria} | ${prot.short} | ${tzNote}`;
   return {
     dt,
     dayLbl,
@@ -901,6 +934,7 @@ export function buildTrainItem({
     vCriteria,
     isRandomC,
     isRandomV,
+    tzShuffleNote,
     diff,
     tzNote,
     protection: prot,
@@ -916,7 +950,7 @@ export function buildTrainItem({
       vip_id: vip ? vip.id : "",
       vip_name: vName,
       roster_type: "scheduled",
-      notes: `${templateLabel} | C: ${cCriteria} | VIP: ${vCriteria} | ${prot.short} | ${tzNote}`,
+      notes: tzShuffleNote ? `${baseNotes} | ${tzShuffleNote}` : baseNotes,
     },
   };
 }

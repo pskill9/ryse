@@ -1561,10 +1561,12 @@
     const cMatch = n.match(/C:\s*([^|]+)/i);
     const vMatch = n.match(/VIP:\s*([^|]+)/i);
     const tplMatch = n.match(/^(Competition Week|Rest Week)/i);
+    const swapMatch = n.match(/(TZ-Swap(?:ped)?\s*\([^)]*\))/i);
     return {
       template: tplMatch ? tplMatch[1] : "",
       cCrit: cMatch ? cMatch[1].trim() : "",
       vCrit: vMatch ? vMatch[1].trim() : "",
+      tzSwap: swapMatch ? swapMatch[1].trim() : "",
     };
   }
 
@@ -1605,10 +1607,12 @@
     if (banner) {
       banner.innerHTML = `<strong>${esc(detectedTpl)}</strong> · Sun <strong>${esc(weekSun)}</strong> → Sat <strong>${esc(weekSat)}</strong> · Train 1: <strong>12:00 Server</strong> (${esc(t1Yours || "14:00 UTC")} your time) · Train 2: <strong>18:00 Server</strong> (${esc(t2Yours || "20:00 UTC")} your time)`;
     }
+    const shuffledCount = weekTrains.filter((t) => parseTrainCriteria(t.notes).tzSwap).length;
     if (badges) {
       badges.innerHTML = `
         <span class="pill-tag pill-excused">✨ MUST Make Train Gold</span>
         <span class="pill-tag pill-info">🚂 ${weekTrains.length} Trains This Week</span>
+        ${shuffledCount ? `<span class="pill-tag pill-excused">🔀 ${shuffledCount} TZ-Shuffled</span>` : ""}
       `;
     }
 
@@ -1677,6 +1681,7 @@
             ${vLoc ? `<div class="mono muted" style="font-size:11.5px;margin-top:3px;">${esc(vLoc)} local</div>` : ""}
           </div>
         </div>
+        ${crit.tzSwap ? `<div style="margin-top:6px;"><span class="pill-tag pill-excused">🔀 ${esc(crit.tzSwap)}</span></div>` : ""}
         ${riderNames.length ? `<div class="train-slot"><span class="muted">Riders (${riderNames.length})</span><span style="text-align:right;max-width:68%;font-size:12px;">${esc(riderNames.join(", "))}</span></div>` : ""}
       </div>`;
     };

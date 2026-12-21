@@ -44,7 +44,7 @@
 
   let trainEngine = null;
   async function getTrainEngine() {
-    if (!trainEngine) trainEngine = await import("./trains-engine.js?v=20261220b");
+    if (!trainEngine) trainEngine = await import("./trains-engine.js?v=20261221");
     return trainEngine;
   }
 
@@ -1686,6 +1686,8 @@
       const vLoc = eng.formatLocalDepartureTime(dep, vOff);
       const prot = eng.computeProtectionHint(cm, vm);
       const isT1 = String(dep).startsWith("12") || String(t.id || "").endsWith("_t1");
+      const swapMatch = String(t.notes || "").match(/(TZ-Swap(?:ped)?\s*\([^)]*\))/i);
+      const swapTag = swapMatch ? swapMatch[1] : "";
       return `
       <div class="train-card">
         <div class="train-card-head">
@@ -1707,6 +1709,7 @@
           <span class="muted">VIP</span>
           <span class="cmd-cell">${t.vip_name ? avatarHtml(t.vip_name, "sm") : ""}<strong style="color:var(--gold-bright)">${esc(t.vip_name || "—")}</strong>${vm && vm.timezone ? ` <span class="pill-tag pill-info">${esc(vm.timezone)}${vLoc ? " · " + esc(vLoc) : ""}</span>` : ""}</span>
         </div>
+        ${swapTag ? `<div style="margin-top:6px;"><span class="pill-tag pill-excused">🔀 ${esc(swapTag)}</span></div>` : ""}
         ${t.notes ? `<p class="hint" style="margin-top:6px;margin-bottom:0;">${esc(t.notes)}</p>` : ""}
       </div>`;
     }).join("") || `<p class="muted">No trains in this view.</p>`;
@@ -1815,6 +1818,7 @@
         <td style="white-space:nowrap;">
           <div style="margin-bottom:4px;">${fmtTzGapBadgeFromDiff(t.diff)}</div>
           <span class="pill-tag ${t.protection.short.includes("Guardian") ? "pill-excused" : "pill-pass"}">🛡️ ${esc(t.protection.full)}</span>
+          ${t.tzShuffleNote ? `<div style="margin-top:4px;white-space:normal;max-width:240px;"><span class="pill-tag pill-excused">🔀 ${esc(t.tzShuffleNote)}</span></div>` : ""}
         </td>
       </tr>`;
     }).join("");
@@ -1843,6 +1847,7 @@
           vCriteria: t.vCriteria,
           isRandomC: t.isRandomC,
           isRandomV: t.isRandomV,
+          tzShuffleNote: t.tzShuffleNote || "",
         });
         renderTrainPreviewTable();
       };
