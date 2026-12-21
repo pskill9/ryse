@@ -1628,7 +1628,10 @@
 
     if (!all.length) {
       $("#adminTrainWeekHeading").textContent = "Scheduled Trains (None yet)";
-      $("#adminTrainGrid").innerHTML = `<p class="muted">No trains scheduled yet. Click ⚡ Generate 14 Trains above.</p>`;
+      $("#adminTrainGrid").innerHTML = `<p class="muted">No trains scheduled yet. Click ⚡ Generate Schedule above.</p>`;
+      if ($("#deleteLatestWeekTrainsBtn")) $("#deleteLatestWeekTrainsBtn").classList.add("hidden");
+      if ($("#deleteAllTrainsBtn")) $("#deleteAllTrainsBtn").classList.add("hidden");
+      if ($("#toggleOldTrainsBtn")) $("#toggleOldTrainsBtn").classList.add("hidden");
       return;
     }
 
@@ -1660,7 +1663,12 @@
       delWkBtn.classList.toggle("hidden", latestWeekTrains.length === 0);
       delWkBtn.dataset.sun = latestSun;
       delWkBtn.dataset.sat = latestSat;
-      delWkBtn.textContent = `🗑️ Delete Week (${latestSun} → ${latestSat})`;
+      delWkBtn.textContent = `🗑️ Delete All This Week (${latestWeekTrains.length})`;
+    }
+    const delAllBtn = $("#deleteAllTrainsBtn");
+    if (delAllBtn) {
+      delAllBtn.classList.toggle("hidden", !state.showArchivedTrains || all.length === 0);
+      delAllBtn.textContent = `🗑️ Delete All History (${all.length})`;
     }
 
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -1960,6 +1968,42 @@
     } finally {
       if (btn) btn.disabled = false;
       if (wkBtn) wkBtn.disabled = false;
+    }
+  }
+
+  async function deleteAllTrains() {
+    const count = state.trains.length;
+    if (!count) {
+      setStatus("#trainStatus", "No scheduled trains to delete.");
+      return;
+    }
+    const ok = confirm(
+      `DELETE ALL TRAINS: Permanently delete ALL ${count} scheduled train(s) across ALL weeks (including archived history) from Google Sheets?`
+    );
+    if (!ok) return;
+
+    const btn = $("#deleteAllTrainsBtn");
+    if (btn) btn.disabled = true;
+    setStatus("#trainStatus", `Deleting all ${count} scheduled train(s)…`);
+    try {
+      const headers = state.trains[0]
+        ? Object.keys(state.trains[0])
+        : ["train_date", "departure_time", "train_name", "conductor_name", "vip_name", "notes", "created_date", "updated_date", "id", "alliance_id", "riders", "vip_id", "roster_type", "conductor_id", "is_purchased", "created_by"];
+      const res = await apiPost({
+        action: "import_sheet",
+        secret: state.secret,
+        sheet: "TrainRosters",
+        headers,
+        rows: [],
+        mode: "replace",
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || "Delete all failed");
+      setStatus("#trainStatus", `Deleted all ${count} scheduled train(s) from TrainRosters.`, "ok");
+      await renderTrainsAdmin();
+    } catch (err) {
+      setStatus("#trainStatus", "Delete all error: " + (err.message || err), "err");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -2354,6 +2398,9 @@
     $("#deleteTrainRangeBtn").onclick = () => deleteTrainsInRange($("#trainDateFrom").value, $("#trainDateTo").value);
     if ($("#deleteLatestWeekTrainsBtn")) {
       $("#deleteLatestWeekTrainsBtn").onclick = (e) => deleteTrainsInRange(e.currentTarget.dataset.sun, e.currentTarget.dataset.sat);
+    }
+    if ($("#deleteAllTrainsBtn")) {
+      $("#deleteAllTrainsBtn").onclick = deleteAllTrains;
     }
 
     async function saveSingleTrain(alsoPush) {
