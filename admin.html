@@ -538,16 +538,38 @@
             <h2 class="section-title" style="margin-bottom:4px;">Train Schedule Builder (2 Trains/Day · 14/Week)</h2>
             <p class="hint" style="margin:0;">Train 1: <strong>12:00 Server</strong> (14:00 UTC) · Train 2: <strong>18:00 Server</strong> (20:00 UTC) · <strong>MUST make train Gold</strong> · Active R3+ only · Max 2×/week</p>
           </div>
-          <div class="head-controls">
-            <div class="seg-tabs" id="trainTemplateTabs">
-              <button type="button" class="seg-btn active" data-tpl="competition">🏆 Competition Week</button>
-              <button type="button" class="seg-btn" data-tpl="rest">🛋️ Rest Week</button>
-            </div>
-            <select id="trainStarEventSelect" aria-label="Alliance Star & source week"></select>
-            <input type="date" id="trainWeekStart" title="Schedule start Sunday (Sun–Sat, 14 trains)">
-            <button type="button" class="btn-primary btn-sm" id="autoGenTrainsBtn">⚡ Generate 14 Trains</button>
+          <div class="seg-tabs" id="trainTemplateTabs">
+            <button type="button" class="seg-btn active" data-tpl="competition">🏆 Competition Week</button>
+            <button type="button" class="seg-btn" data-tpl="rest">🛋️ Rest Week</button>
+          </div>
+        </div>
+
+        <!-- Schedule Generator Range & Delete Controls -->
+        <div class="panel" style="margin-bottom:14px;">
+          <div class="admin-row">
+            <label class="field">
+              <span>Source Week (Alliance Star / VS / Donations)</span>
+              <select id="trainStarEventSelect" aria-label="Alliance Star & source week"></select>
+            </label>
+            <label class="field">
+              <span>Schedule From</span>
+              <input type="date" id="trainDateFrom" title="Start date for generated or deleted schedule">
+            </label>
+            <label class="field">
+              <span>Schedule To</span>
+              <input type="date" id="trainDateTo" title="End date for generated or deleted schedule">
+            </label>
+          </div>
+          <div class="picker-row" style="flex-wrap:wrap;gap:8px;align-items:center;">
+            <span class="hint" style="margin:0;">Quick Range:</span>
+            <button type="button" class="btn-ghost btn-sm" data-tr-preset="full">📅 Full Week (Sun–Sat · 14)</button>
+            <button type="button" class="btn-ghost btn-sm" data-tr-preset="sun">☀️ Sunday Only (2)</button>
+            <button type="button" class="btn-ghost btn-sm" data-tr-preset="monsat">📆 Mon–Sat (12)</button>
+            <span style="flex:1;"></span>
+            <button type="button" class="btn-primary btn-sm" id="autoGenTrainsBtn">⚡ Generate Schedule</button>
             <button type="button" class="btn-ghost btn-sm hidden" id="rerollTrainsBtn">🎲 Re-roll Randomizers</button>
             <button type="button" class="btn-ghost btn-sm" id="copyTrainTextBtn">📋 Copy Shareable Text</button>
+            <button type="button" class="btn-danger btn-sm" id="deleteTrainRangeBtn" title="Delete all saved trains within the selected From–To date range">🗑️ Delete Range</button>
           </div>
         </div>
 
@@ -555,13 +577,13 @@
         <div class="panel hidden" id="restOfficersPanel" style="margin-bottom:14px;">
           <div class="panel-head" style="margin-bottom:8px;">
             <h3 class="panel-label" style="margin:0;">Rest Week R4 Officers (Tue–Fri T1 Conductors · Auto-Saved)</h3>
-            <span class="hint" style="margin:0;">Remaining active R4s auto-fill R4 #5–#10 (TZ-optimized)</span>
+            <span class="hint" style="margin:0;">Remaining active R4s auto-fill R4 #5–#10 (Mon–Sat T1 VIPs, TZ-optimized)</span>
           </div>
           <div class="admin-row">
-            <label class="field"><span>⚔️ Warlord (Sun T2)</span><select id="offWarlord"></select></label>
-            <label class="field"><span>📣 Recruiter (Mon T1)</span><select id="offRecruiter"></select></label>
-            <label class="field"><span>🎵 Muse (Mon T2)</span><select id="offMuse"></select></label>
-            <label class="field"><span>🎩 Butler (Tue T1)</span><select id="offButler"></select></label>
+            <label class="field"><span>⚔️ Warlord (Tue T1)</span><select id="offWarlord"></select></label>
+            <label class="field"><span>📣 Recruiter (Wed T1)</span><select id="offRecruiter"></select></label>
+            <label class="field"><span>🎵 Muse (Thu T1)</span><select id="offMuse"></select></label>
+            <label class="field"><span>🎩 Butler (Fri T1)</span><select id="offButler"></select></label>
           </div>
         </div>
 
@@ -617,7 +639,10 @@
 
         <div class="panel-head" style="margin-bottom:10px;">
           <h3 class="panel-label" id="adminTrainWeekHeading" style="margin:0;">Latest Week's Scheduled Trains</h3>
-          <button type="button" class="btn-ghost btn-sm" id="toggleOldTrainsBtn">Show Archived Trains</button>
+          <div class="picker-row" style="gap:8px;">
+            <button type="button" class="btn-danger btn-sm hidden" id="deleteLatestWeekTrainsBtn">🗑️ Delete Latest Week</button>
+            <button type="button" class="btn-ghost btn-sm" id="toggleOldTrainsBtn">Show Archived Trains</button>
+          </div>
         </div>
         <div class="train-grid" id="adminTrainGrid"></div>
       </section>
@@ -693,7 +718,7 @@
   </div>
 </footer>
 
-<script src="config.js?v=20261220b"></script>
-<script src="admin.js?v=20261220b"></script>
+<script src="config.js?v=20261220c"></script>
+<script src="admin.js?v=20261220c"></script>
 </body>
 </html>

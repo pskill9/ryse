@@ -1655,6 +1655,13 @@
       ? "Show Latest Week Only"
       : `Show Archived Trains (${archivedCount})`;
     $("#toggleOldTrainsBtn").classList.toggle("hidden", archivedCount === 0);
+    const delWkBtn = $("#deleteLatestWeekTrainsBtn");
+    if (delWkBtn) {
+      delWkBtn.classList.toggle("hidden", latestWeekTrains.length === 0);
+      delWkBtn.dataset.sun = latestSun;
+      delWkBtn.dataset.sat = latestSat;
+      delWkBtn.textContent = `🗑️ Delete Week (${latestSun} → ${latestSat})`;
+    }
 
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     $("#adminTrainGrid").innerHTML = showing.map((t) => {
@@ -1730,7 +1737,11 @@
         }).join("")
       : `<option value="">Latest Available Data</option>`;
     if (prevVal && dates.includes(prevVal)) sSel.value = prevVal;
-    if (!$("#trainWeekStart").value) $("#trainWeekStart").value = eng.nextSundayIso();
+    if (!$("#trainDateFrom").value || !$("#trainDateTo").value) {
+      const anchorSun = eng.sundayOfIso(sSel.value || todayIso()) || eng.nextSundayIso();
+      $("#trainDateFrom").value = anchorSun;
+      $("#trainDateTo").value = eng.addDaysIso(anchorSun, 6);
+    }
 
     await renderAdminTrainCards();
   }
@@ -1761,7 +1772,11 @@
 
     const knownDiffs = sched.trains.map((t) => t.diff).filter((d) => d !== null);
     const avgDiff = knownDiffs.length ? (knownDiffs.reduce((a, b) => a + b, 0) / knownDiffs.length).toFixed(1) : "—";
-    $("#trainPreviewTitle").textContent = `${sched.templateLabel} · 14 Trains (${sched.weekStart} → ${sched.weekEnd})`;
+    const rFrom = sched.rangeStart || sched.weekStart;
+    const rTo = sched.rangeEnd || sched.weekEnd;
+    const nTr = sched.trains.length;
+    $("#trainPreviewTitle").textContent = `${sched.templateLabel} · ${nTr} Train${nTr === 1 ? "" : "s"} (${rFrom} → ${rTo})`;
+    $("#trainPreviewSaveBtn").textContent = `✅ Confirm & Save ${nTr} Train${nTr === 1 ? "" : "s"}`;
     $("#trainPreviewSub").textContent =
       `Sources: Alliance Star ${sched.sources.starEventDate || "latest"} · VS & Donations Wk ${sched.sources.vsWeek || "latest"} · DS ${sched.sources.dsEventDate || "latest"} · Avg ΔTZ: ±${avgDiff}h` +
       (sched.vacationSkippedCount ? ` · ${sched.vacationSkippedCount} on vacation excluded` : "");
@@ -1845,13 +1860,23 @@
         ? matchedWeek
         : ((src.don.weeks || [])[0] || "");
 
-      const startSun = eng.sundayOfIso($("#trainWeekStart").value || eng.nextSundayIso());
-      $("#trainWeekStart").value = startSun;
+      const rawFrom = $("#trainDateFrom").value || eng.sundayOfIso(chosenStarDate || todayIso());
+      const rawTo = $("#trainDateTo").value || eng.addDaysIso(eng.sundayOfIso(rawFrom), 6);
+      if (rawFrom > rawTo) {
+        setStatus("#trainStatus", `Invalid date range: "Schedule From" (${rawFrom}) must be on or before "Schedule To" (${rawTo}).`, "err");
+        return;
+      }
+      const startSun = eng.sundayOfIso(rawFrom);
+      const maxWeekSat = eng.addDaysIso(startSun, 6);
+      if (rawTo > maxWeekSat) {
+        setStatus("#trainStatus", `Date range must stay within one Sun–Sat week (${startSun} → ${maxWeekSat}).`, "err");
+        return;
+      }
 
       const officers = currentRestOfficers();
       if (state.trainTemplate === "rest") saveRestOfficers(officers);
 
-      state.pendingSchedule = eng.generateWeeklyTrainSchedule({
+      const fullSched = eng.generateWeeklyTrainSchedule({
         template: state.trainTemplate,
         weekStartSunday: startSun,
         members: state.members,
@@ -1867,14 +1892,74 @@
         officers,
       });
 
+      const filteredTrains = fullSched.trains.filter((t) => t.dt >= rawFrom && t.dt <= rawTo);
+      const filteredDiffs = filteredTrains.map((t) => t.diff).filter((d) => d !== null);
+      const filteredAvg = filteredDiffs.length
+        ? Number((filteredDiffs.reduce((a, b) => a + b, 0) / filteredDiffs.length).toFixed(1))
+        : null;
+
+      state.pendingSchedule = {
+        ...fullSched,
+        rangeStart: rawFrom,
+        rangeEnd: rawTo,
+        trains: filteredTrains,
+        avgDiff: filteredAvg,
+      };
+
       await renderTrainPreviewTable();
       setStatus(
         "#trainStatus",
-        `Generated 14 ${state.pendingSchedule.templateLabel} trains (${startSun} → ${state.pendingSchedule.weekEnd}, avg ΔTZ ±${state.pendingSchedule.avgDiff ?? "—"}h). Review/edit below & click Confirm & Save.`,
+        `Generated ${filteredTrains.length} ${state.pendingSchedule.templateLabel} train${filteredTrains.length === 1 ? "" : "s"} (${rawFrom} → ${rawTo}, avg ΔTZ ±${filteredAvg ?? "—"}h). Review/edit below & click Confirm & Save.`,
         "ok"
       );
     } catch (err) {
       setStatus("#trainStatus", "Generation error: " + (err.message || err), "err");
+    }
+  }
+
+  async function deleteTrainsInRange(fromDate, toDate) {
+    if (!fromDate || !toDate) {
+      setStatus("#trainStatus", "Select both Schedule From and Schedule To dates first.", "err");
+      return;
+    }
+    if (fromDate > toDate) {
+      setStatus("#trainStatus", `Invalid date range: ${fromDate} is after ${toDate}.`, "err");
+      return;
+    }
+    const matching = state.trains.filter((t) => {
+      const dt = dateOnly(t.train_date);
+      return dt >= fromDate && dt <= toDate;
+    });
+    if (!matching.length) {
+      setStatus("#trainStatus", `No saved trains found between ${fromDate} and ${toDate}.`);
+      return;
+    }
+    const uniqueDates = [...new Set(matching.map((t) => dateOnly(t.train_date)))].sort();
+    const ok = confirm(
+      `Permanently delete ${matching.length} scheduled train(s) from ${fromDate} to ${toDate} (${uniqueDates.length} day${uniqueDates.length === 1 ? "" : "s"})?`
+    );
+    if (!ok) return;
+
+    const btn = $("#deleteTrainRangeBtn");
+    const wkBtn = $("#deleteLatestWeekTrainsBtn");
+    if (btn) btn.disabled = true;
+    if (wkBtn) wkBtn.disabled = true;
+    setStatus("#trainStatus", `Deleting ${matching.length} train(s) across ${uniqueDates.length} day(s)…`);
+
+    try {
+      let totalDeleted = 0;
+      for (const dt of uniqueDates) {
+        const res = await apiPost({ action: "clear_date_data", secret: state.secret, category: "trains", date: dt });
+        if (!res || !res.ok) throw new Error((res && res.error) || `Failed deleting ${dt}`);
+        totalDeleted += Number(res.deleted) || 0;
+      }
+      setStatus("#trainStatus", `Deleted ${totalDeleted} train(s) from ${fromDate} → ${toDate}.`, "ok");
+      await renderTrainsAdmin();
+    } catch (err) {
+      setStatus("#trainStatus", "Delete error: " + (err.message || err), "err");
+    } finally {
+      if (btn) btn.disabled = false;
+      if (wkBtn) wkBtn.disabled = false;
     }
   }
 
@@ -1888,7 +1973,7 @@
     try {
       const res = await apiPost({ action: "sync_trains", secret: state.secret, rosters });
       if (!res || !res.ok) throw new Error((res && res.error) || "Sync failed");
-      let msg = `Saved ${rosters.length} ${sched.templateLabel} trains (${res.inserted || 0} new, ${res.updated || 0} updated) for ${sched.weekStart} → ${sched.weekEnd}!`;
+      let msg = `Saved ${rosters.length} ${sched.templateLabel} train${rosters.length === 1 ? "" : "s"} (${res.inserted || 0} new, ${res.updated || 0} updated) for ${sched.rangeStart || sched.weekStart} → ${sched.rangeEnd || sched.weekEnd}!`;
       if (alsoPush) {
         let sentTotal = 0, subTotal = 0;
         for (const t of sched.trains) {
@@ -2238,6 +2323,38 @@
       state.showArchivedTrains = !state.showArchivedTrains;
       renderAdminTrainCards();
     };
+    $("#trainStarEventSelect").onchange = async () => {
+      const eng = await getTrainEngine();
+      const evDt = $("#trainStarEventSelect").value;
+      if (!evDt) return;
+      const sun = eng.sundayOfIso(evDt);
+      if (sun) {
+        $("#trainDateFrom").value = sun;
+        $("#trainDateTo").value = eng.addDaysIso(sun, 6);
+      }
+    };
+    $$("[data-tr-preset]").forEach((btn) => {
+      btn.onclick = async () => {
+        const eng = await getTrainEngine();
+        const base = $("#trainDateFrom").value || $("#trainStarEventSelect").value || todayIso();
+        const sun = eng.sundayOfIso(base) || eng.sundayOfIso(todayIso());
+        const kind = btn.dataset.trPreset;
+        if (kind === "sun") {
+          $("#trainDateFrom").value = sun;
+          $("#trainDateTo").value = sun;
+        } else if (kind === "monsat") {
+          $("#trainDateFrom").value = eng.addDaysIso(sun, 1);
+          $("#trainDateTo").value = eng.addDaysIso(sun, 6);
+        } else {
+          $("#trainDateFrom").value = sun;
+          $("#trainDateTo").value = eng.addDaysIso(sun, 6);
+        }
+      };
+    });
+    $("#deleteTrainRangeBtn").onclick = () => deleteTrainsInRange($("#trainDateFrom").value, $("#trainDateTo").value);
+    if ($("#deleteLatestWeekTrainsBtn")) {
+      $("#deleteLatestWeekTrainsBtn").onclick = (e) => deleteTrainsInRange(e.currentTarget.dataset.sun, e.currentTarget.dataset.sat);
+    }
 
     async function saveSingleTrain(alsoPush) {
       const eng = await getTrainEngine();
@@ -2296,7 +2413,7 @@
       let source = [];
       let header = "🚂 [RYsE] Weekly Train Schedule (MUST Make Gold · T1 12:00 / T2 18:00 Server)";
       if (state.pendingSchedule && state.pendingSchedule.trains.length) {
-        header = `🚂 [RYsE] ${state.pendingSchedule.templateLabel} (${state.pendingSchedule.weekStart} → ${state.pendingSchedule.weekEnd}) · MUST Make Gold`;
+        header = `🚂 [RYsE] ${state.pendingSchedule.templateLabel} (${state.pendingSchedule.rangeStart || state.pendingSchedule.weekStart} → ${state.pendingSchedule.rangeEnd || state.pendingSchedule.weekEnd}) · MUST Make Gold`;
         source = state.pendingSchedule.trains.map((x) => x.record);
       } else if (state.trains.length) {
         const sorted = state.trains.slice().sort((a, b) => dateOnly(b.train_date).localeCompare(dateOnly(a.train_date)));
