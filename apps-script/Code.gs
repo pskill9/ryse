@@ -604,7 +604,7 @@ function getPowerHistory(ss, params) {
       if (row.rank) entry.rank = String(row.rank);
       if (row.status) entry.status = String(row.status);
       var num = parsePowerNumber(row[valField]);
-      if (num !== null) entry.values[di] = num;
+      if (num !== null && num > 0) entry.values[di] = num;
     }
 
     var out = [];
@@ -1892,9 +1892,13 @@ function syncMembers(ss, params) {
       status: item.status || 'active',
       recorded_date: date
     };
-    if (item.power_level !== undefined && item.power_level !== '') rec.power_level = String(item.power_level);
-    else if (item.power !== undefined && item.power !== '') rec.power_level = String(item.power);
-    if (item.current_total_hero_power !== undefined) rec.current_total_hero_power = item.current_total_hero_power;
+    var rawPwr = item.power_level !== undefined && item.power_level !== '' ? item.power_level : item.power;
+    var parsedPwr = parsePowerNumber(rawPwr);
+    if (parsedPwr !== null && parsedPwr > 0) rec.power_level = String(rawPwr).trim();
+    if (item.current_total_hero_power !== undefined) {
+      var parsedThp = parsePowerNumber(item.current_total_hero_power);
+      if (parsedThp !== null && parsedThp > 0) rec.current_total_hero_power = item.current_total_hero_power;
+    }
     if (item.current_kills !== undefined) rec.current_kills = item.current_kills;
     if (item.level !== undefined) rec.level = item.level;
     if (item.location !== undefined) rec.location = String(item.location);
@@ -2072,7 +2076,7 @@ function syncThp(ss, params) {
     var e = entries[j] || {};
     var m = (e.member_id && byId[String(e.member_id)]) || byName[normalizeNameKey(e.member_name || e.name)] || null;
     var thp = parsePowerNumber(e.total_hero_power != null ? e.total_hero_power : e.thp);
-    if (thp === null) continue;
+    if (thp === null || thp <= 0) continue;
     var mName = m ? m.current_name : String(e.member_name || e.name || '').trim();
     var mId = m ? m.id : String(e.member_id || '');
     if (!mName) continue;

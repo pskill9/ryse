@@ -265,7 +265,12 @@
     const dates = state.powerHistory.dates || [];
     for (const m of state.members) {
       const hm = (m.id && histById.get(String(m.id))) || histByName.get(normalizeKey(m.current_name));
-      m.series = hm ? hm.values : [];
+      m.series = hm ? (hm.values || []).map((v) => (v !== null && v !== undefined && Number(v) > 0 ? Number(v) : null)) : [];
+      if (m.powerNum <= 0 && m.series.length) {
+        for (let si = m.series.length - 1; si >= 0; si--) {
+          if (m.series[si] > 0) { m.powerNum = m.series[si]; break; }
+        }
+      }
       m.latestVs = vsMap.get(String(m.id)) ?? vsMap.get(normalizeKey(m.current_name)) ?? 0;
       m.latestDon = donMap.get(String(m.id)) ?? donMap.get(normalizeKey(m.current_name)) ?? 0;
       m.d1 = computeSeriesDelta(dates, m.series, 1);

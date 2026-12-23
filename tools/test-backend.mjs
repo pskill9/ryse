@@ -803,4 +803,31 @@ test("replaceDate wipes only target date before saving & clear_date_data preserv
   assert.strictEqual(clrVs.deleted, 2);
 });
 
+test("sync_members ignores unknown/N/A/0 power values so valid power is never overwritten", () => {
+  const h = makeHarness({ ADMIN_SECRET: "adm1" });
+  h.POST({
+    action: "sync_members",
+    secret: "adm1",
+    date: "2026-12-21",
+    members: [
+      { name: "NEVAtheless", rank: "R3", power_level: "94.4M" },
+      { name: "bobbydazzlerr", rank: "R3", power_level: "88.1M" },
+    ],
+  });
+  h.POST({
+    action: "sync_members",
+    secret: "adm1",
+    date: "2026-12-22",
+    members: [
+      { name: "NEVAtheless", rank: "R3", power_level: "0" },
+      { name: "bobbydazzlerr", rank: "R3", power_level: "N/A" },
+    ],
+  });
+  const mems = h.GET({ action: "data", sheet: "Members" }).data;
+  assert.strictEqual(mems.find((m) => m.current_name === "NEVAtheless").power_level, "94.4M");
+  assert.strictEqual(mems.find((m) => m.current_name === "bobbydazzlerr").power_level, "88.1M");
+  const hist = h.GET({ action: "data", sheet: "MemberPowerHistory" }).data;
+  assert.strictEqual(hist.length, 2, "0 and N/A snapshots must not be written to MemberPowerHistory");
+});
+
 console.log(`\n${passed} passed\n`);
