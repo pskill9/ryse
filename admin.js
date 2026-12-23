@@ -1445,7 +1445,120 @@
     };
   }
 
+  const LOCATION_OPTIONS = [
+    "🇺🇸 United States",
+    "🇨🇦 Canada",
+    "🇬🇧 United Kingdom",
+    "🇦🇺 Australia",
+    "🇳🇿 New Zealand",
+    "🇲🇽 Mexico",
+    "🇧🇸 Bahamas",
+    "🇨🇺 Cuba",
+    "🇯🇲 Jamaica",
+    "🇹🇹 Trinidad and Tobago",
+    "🇧🇷 Brazil",
+    "🇦🇷 Argentina",
+    "🇨🇴 Colombia",
+    "🇻🇪 Venezuela",
+    "🇫🇷 France",
+    "🇩🇪 Germany",
+    "🇪🇸 Spain",
+    "🇮🇹 Italy",
+    "🇳🇱 Netherlands",
+    "🇵🇱 Poland",
+    "🇵🇹 Portugal",
+    "🇮🇪 Ireland",
+    "🇸🇪 Sweden",
+    "🇳🇴 Norway",
+    "🇺🇦 Ukraine",
+    "🇷🇺 Russia",
+    "🇹🇷 Turkey",
+    "🇪🇬 Egypt",
+    "🇸🇦 Saudi Arabia",
+    "🇦🇪 United Arab Emirates",
+    "🇶🇦 Qatar",
+    "🇰🇼 Kuwait",
+    "🇧🇭 Bahrain",
+    "🇴🇲 Oman",
+    "🇯🇴 Jordan",
+    "🇱🇧 Lebanon",
+    "🇵🇸 Palestine",
+    "🇸🇾 Syria",
+    "🇮🇶 Iraq",
+    "🇾🇪 Yemen",
+    "🇱🇾 Libya",
+    "🇲🇦 Morocco",
+    "🇩🇿 Algeria",
+    "🇹🇳 Tunisia",
+    "🇿🇦 South Africa",
+    "🇮🇳 India",
+    "🇵🇰 Pakistan",
+    "🇮🇩 Indonesia",
+    "🇵🇭 Philippines",
+    "🇲🇾 Malaysia",
+    "🇸🇬 Singapore",
+    "🇹🇭 Thailand",
+    "🇻🇳 Vietnam",
+    "🇨🇳 China",
+    "🇹🇼 Taiwan",
+    "🇰🇷 South Korea",
+    "🇯🇵 Japan",
+  ];
+
+  const TIMEZONE_OPTIONS = [
+    "UTC-11 Pago Pago",
+    "UTC-10 Honolulu",
+    "UTC-9 Anchorage",
+    "UTC-8 Los Angeles",
+    "UTC-7 Denver",
+    "UTC-6 Chicago",
+    "UTC-5 New York",
+    "UTC-4 Caracas",
+    "UTC-3:30 St. John's",
+    "UTC-3 São Paulo",
+    "UTC-2 Server Time",
+    "UTC-1 Azores",
+    "UTC+0 London",
+    "UTC+1 Paris",
+    "UTC+2 Cairo",
+    "UTC+3 Istanbul",
+    "UTC+3 Moscow",
+    "UTC+3:30 Tehran",
+    "UTC+4 Dubai",
+    "UTC+5 Karachi",
+    "UTC+5:30 Mumbai",
+    "UTC+6 Dhaka",
+    "UTC+7 Bangkok",
+    "UTC+8 Shanghai",
+    "UTC+9 Tokyo",
+    "UTC+9:30 Adelaide",
+    "UTC+10 Sydney",
+    "UTC+11 Noumea",
+    "UTC+12 Auckland",
+  ];
+
+  function buildSelectOptions(options, currentVal, emptyLabel = "— Select —") {
+    const cur = String(currentVal || "").trim();
+    const hasCur = !cur || options.includes(cur);
+    let html = `<option value="">${esc(emptyLabel)}</option>`;
+    if (cur && !hasCur) {
+      html += `<option value="${esc(cur)}" selected>${esc(cur)} (current)</option>`;
+    }
+    html += options.map((opt) =>
+      `<option value="${esc(opt)}" ${cur === opt ? "selected" : ""}>${esc(opt)}</option>`
+    ).join("");
+    return html;
+  }
+
+  function populateNewMemberSelects() {
+    const locEl = $("#newMemLocation");
+    const tzEl = $("#newMemTimezone");
+    if (locEl) locEl.innerHTML = buildSelectOptions(LOCATION_OPTIONS, locEl.value, "— Select location —");
+    if (tzEl) tzEl.innerHTML = buildSelectOptions(TIMEZONE_OPTIONS, tzEl.value, "— Select timezone —");
+  }
+
   function renderMassEditTable() {
+    populateNewMemberSelects();
     const q = normalizeKey($("#adminRosterSearch").value);
     const list = state.members
       .filter((m) => !q || normalizeKey([m.current_name, m.position, m.location, m.timezone, m.notes].filter(Boolean).join(" ")).includes(q))
@@ -1456,32 +1569,52 @@
       });
 
     const tbody = $("#massEditTable tbody");
-    tbody.innerHTML = list.map((m) => `
+    tbody.innerHTML = list.map((m) => {
+      const dirty = state.dirtyMembers.get(m.id) || {};
+      const curRank = dirty.rank !== undefined ? dirty.rank : m.rank;
+      const curPos = dirty.position !== undefined ? dirty.position : m.position;
+      const curStatus = dirty.status !== undefined ? dirty.status : m.status;
+      const curLoc = dirty.location !== undefined ? dirty.location : m.location;
+      const curTz = dirty.timezone !== undefined ? dirty.timezone : m.timezone;
+      const curNotes = dirty.notes !== undefined ? dirty.notes : m.notes;
+      const curPower = dirty.power_level !== undefined ? dirty.power_level : m.power_level;
+      const curThp = dirty.current_total_hero_power !== undefined ? dirty.current_total_hero_power : m.current_total_hero_power;
+      const curKills = dirty.current_kills !== undefined ? dirty.current_kills : m.current_kills;
+      return `
       <tr data-mid="${esc(m.id)}">
         <td><span class="cmd-cell">${avatarHtml(m.current_name, "sm")}<strong>${esc(m.current_name)}</strong></span></td>
         <td>
           <select data-field="rank">
-            ${["R5", "R4", "R3", "R2", "R1"].map((r) => `<option ${m.rank === r ? "selected" : ""}>${r}</option>`).join("")}
+            ${["R5", "R4", "R3", "R2", "R1"].map((r) => `<option ${curRank === r ? "selected" : ""}>${r}</option>`).join("")}
           </select>
         </td>
         <td>
           <select data-field="position" style="width:128px;">
-            ${POSITION_OPTIONS.map((o) => `<option value="${esc(o.val)}" ${String(m.position || "") === o.val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
+            ${POSITION_OPTIONS.map((o) => `<option value="${esc(o.val)}" ${String(curPos || "") === o.val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
           </select>
         </td>
         <td>
           <select data-field="status">
-            ${["active", "inactive", "visitor", "former"].map((s) => `<option ${String(m.status).toLowerCase() === s ? "selected" : ""}>${s}</option>`).join("")}
+            ${["active", "inactive", "visitor", "former"].map((s) => `<option ${String(curStatus || "").toLowerCase() === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
         </td>
-        <td><input type="text" data-field="location" value="${esc(m.location || "")}" placeholder="Location" style="width:115px;"></td>
-        <td><input type="text" data-field="timezone" list="tzSuggestions" value="${esc(m.timezone || "")}" placeholder="Timezone" style="width:130px;"></td>
-        <td><input type="text" data-field="notes" value="${esc(m.notes || "")}" placeholder="Notes…" style="width:165px;"></td>
-        <td><input type="text" data-field="power_level" value="${esc(m.power_level || "")}" style="width:88px;"></td>
-        <td><input type="text" data-field="current_total_hero_power" value="${esc(m.current_total_hero_power || "")}" style="width:88px;"></td>
-        <td><input type="text" data-field="current_kills" value="${esc(m.current_kills || "")}" style="width:88px;"></td>
+        <td>
+          <select data-field="location" style="width:165px;">
+            ${buildSelectOptions(LOCATION_OPTIONS, curLoc, "— Location —")}
+          </select>
+        </td>
+        <td>
+          <select data-field="timezone" style="width:165px;">
+            ${buildSelectOptions(TIMEZONE_OPTIONS, curTz, "— Timezone —")}
+          </select>
+        </td>
+        <td><input type="text" data-field="notes" value="${esc(curNotes || "")}" placeholder="Notes…" style="width:165px;"></td>
+        <td><input type="text" data-field="power_level" value="${esc(curPower || "")}" style="width:88px;"></td>
+        <td><input type="text" data-field="current_total_hero_power" value="${esc(curThp || "")}" style="width:88px;"></td>
+        <td><input type="text" data-field="current_kills" value="${esc(curKills || "")}" style="width:88px;"></td>
         <td><button type="button" class="btn-danger btn-sm" data-del-member="${esc(m.id)}" data-del-name="${esc(m.current_name)}">Delete</button></td>
-      </tr>`).join("");
+      </tr>`;
+    }).join("");
 
     tbody.onchange = (e) => {
       const tr = e.target.closest("tr[data-mid]");

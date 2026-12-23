@@ -467,25 +467,10 @@
             </label>
           </div>
           <div class="admin-row">
-            <label class="field"><span>Location</span><input type="text" id="newMemLocation" placeholder="e.g. USA, Canada, UK, Korea"></label>
-            <label class="field"><span>Timezone</span><input type="text" id="newMemTimezone" list="tzSuggestions" placeholder="e.g. America/Denver or UTC-7"></label>
+            <label class="field"><span>Location</span><select id="newMemLocation"></select></label>
+            <label class="field"><span>Timezone</span><select id="newMemTimezone"></select></label>
             <label class="field"><span>Notes</span><input type="text" id="newMemNotes" placeholder="Optional notes…"></label>
           </div>
-          <datalist id="tzSuggestions">
-            <option value="UTC-8 Los Angeles">
-            <option value="UTC-7 Denver">
-            <option value="UTC-6 Chicago">
-            <option value="UTC-5 New York">
-            <option value="UTC-4 Caracas">
-            <option value="UTC-3:30 St. John's">
-            <option value="UTC+0 London">
-            <option value="UTC+1 Paris">
-            <option value="UTC+2 Cairo">
-            <option value="UTC+3 Istanbul">
-            <option value="UTC+4 Dubai">
-            <option value="UTC+8 Shanghai">
-            <option value="UTC+9 Tokyo">
-          </datalist>
           <button type="button" class="btn-primary btn-sm" id="addMemberBtn">+ Add Member</button>
           <span class="status-msg" id="rosterStatus" style="margin-left:10px;"></span>
         </div>
@@ -719,7 +704,7 @@
   </div>
 </footer>
 
-<script src="config.js?v=20261221"></script>
-<script src="admin.js?v=20261221"></script>
+<script src="config.js?v=20261223"></script>
+<script src="admin.js?v=20261223"></script>
 </body>
 </html>
