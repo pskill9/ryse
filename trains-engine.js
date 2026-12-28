@@ -241,8 +241,8 @@ export function buildMemberIndex(members = [], excused = [], weekStartIso = "", 
 }
 
 /**
- * Exact minimum-total-ΔTZ bipartite assignment of left[] to right[] (N <= 8).
- * Enforces no self-pairing (left[i].id !== right[j].id).
+ * Exact minimum-total-ΔTZ bipartite assignment of left[] to right[] via Hungarian algorithm (O(N^3)).
+ * Enforces no self-pairing (left[i].id !== right[j].id) with a large penalty.
  * Optional extraCostFn(i, j) adds small tie-breaker penalties (e.g., cross-block swap preference).
  */
 export function optimalBipartiteMatch(left, right, extraCostFn = null) {
@@ -250,47 +250,66 @@ export function optimalBipartiteMatch(left, right, extraCostFn = null) {
   if (n === 0) return [];
   const L = left.slice(0, n);
   const R = right.slice(0, n);
-  const matrix = Array.from({ length: n }, (_, i) =>
-    Array.from({ length: n }, (_, j) => {
-      const a = L[i], b = R[j];
+  const cost = Array.from({ length: n + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 1; i <= n; i++) {
+    const a = L[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const b = R[j - 1];
       const selfPen = a && b && a.id && b.id && a.id === b.id ? 1000 : 0;
-      const extra = extraCostFn ? extraCostFn(i, j) : 0;
-      return tzCost(a ? a.offset : null, b ? b.offset : null) + selfPen + extra;
-    })
-  );
-  const order = Array.from({ length: n }, (_, i) =>
-    Array.from({ length: n }, (_, j) => j).sort((a, b) => matrix[i][a] - matrix[i][b])
-  );
-  // Lower bound suffix: minimum possible cost for each remaining row i..n-1
-  const rowMin = matrix.map((row) => Math.min(...row));
-  const suffixMin = new Array(n + 1).fill(0);
-  for (let i = n - 1; i >= 0; i--) suffixMin[i] = suffixMin[i + 1] + rowMin[i];
-
-  let bestCost = Infinity;
-  let bestPerm = null;
-  const used = new Array(n).fill(false);
-  const cur = new Array(n);
-
-  function dfs(i, cost) {
-    if (cost + suffixMin[i] >= bestCost) return;
-    if (i === n) {
-      bestCost = cost;
-      bestPerm = cur.slice();
-      return;
-    }
-    for (const j of order[i]) {
-      if (used[j]) continue;
-      const c2 = cost + matrix[i][j];
-      if (c2 + suffixMin[i + 1] >= bestCost) continue;
-      used[j] = true;
-      cur[i] = j;
-      dfs(i + 1, c2);
-      used[j] = false;
+      const extra = extraCostFn ? extraCostFn(i - 1, j - 1) : 0;
+      cost[i][j] = tzCost(a ? a.offset : null, b ? b.offset : null) + selfPen + extra;
     }
   }
-  dfs(0, 0);
-  if (!bestPerm) return L.map((a, i) => ({ left: a, right: R[i], rightIdx: i }));
-  return bestPerm.map((j, i) => ({ left: L[i], right: R[j], rightIdx: j }));
+
+  const u = new Array(n + 1).fill(0);
+  const v = new Array(n + 1).fill(0);
+  const p = new Array(n + 1).fill(0);
+  const way = new Array(n + 1).fill(0);
+
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(n + 1).fill(Infinity);
+    const used = new Array(n + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0][j] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const assignRight = new Array(n).fill(0);
+  for (let j = 1; j <= n; j++) {
+    if (p[j] >= 1 && p[j] <= n) assignRight[p[j] - 1] = j - 1;
+  }
+  return assignRight.map((j, i) => ({ left: L[i], right: R[j], rightIdx: j }));
 }
 
 /**
@@ -547,101 +566,106 @@ export function generateWeeklyTrainSchedule({
 
   if (isComp) {
     // ================= COMPETITION WEEK (14 TRAINS) =================
-    // Reserve deterministic fixed Conductors & Star VIPs first so randomizers respect the 2x/week cap!
+    // Official Schedule:
+    //   T1 (12:00 Server):
+    //     Sun: DS A #1      / DS A Randomizer
+    //     Mon: DS A #2      / Donations #3
+    //     Tue: DS A #3      / Donations #5
+    //     Wed: Donations #1 / Donations #7
+    //     Thu: VS #1        / VS #6
+    //     Fri: VS #3        / VS #8
+    //     Sat: VS #5        / R3 Randomizer
+    //   T2 (18:00 Server):
+    //     Sun: DS B #1         / DS B Randomizer
+    //     Mon: DS B #2         / Donations #4
+    //     Tue: DS B #3         / Donations #6
+    //     Wed: Donations #2    / Donations #8
+    //     Thu: VS #2           / VS #7
+    //     Fri: VS #4           / VS #9
+    //     Sat: Alliance Leader / R4 Randomizer
+    //
+    // PRIORITY RULE (Max 2 trains/person):
+    //   PASS 1: Reserve ALL 14 fixed Conductors FIRST so a VIP NEVER bumps a Conductor!
+    //   PASS 2: Fill ALL 10 ranked VIPs (Donations #3..#8, VS #6..#9), cascading automatically
+    //           to the next eligible rank in line if someone already has 2 trains!
+    //   PASS 3: Fill ALL 4 Randomizer VIPs last (preferring 0-slot members, TZ-matched).
 
-    // Sunday Conductors: DS A #1, DS B #1
-    const sunC1 = dsACur.next();
-    const sunC2 = dsBCur.next();
-
-    // Monday Conductors: DS A #2, DS B #2; VIPs: Good Helper, Shining Star
-    const monC1 = dsACur.next();
-    const monC2 = dsBCur.next();
-
-    const pickStarOrFallback = (key, title, excludeId, fallbackCur) => {
-      const m = lb.starMap[key];
-      if (canUse(m, excludeId)) {
-        markUsed(m);
-        return { mem: m, label: `${title} (Alliance Star)` };
-      }
-      const fb = fallbackCur.next(excludeId);
-      return { mem: fb.mem, label: fb.mem ? `${title} fallback (${fb.label})` : `${title} (unfilled)` };
-    };
-    const monV1 = pickStarOrFallback("good_helper", "Good Helper", monC1.mem?.id, donCur);
-    const monV2 = pickStarOrFallback("shining_star", "Shining Star", monC2.mem?.id, vsCur);
-
-    // Tuesday–Friday fixed Conductors (exact template T1/T2 order!):
-    //   Tue T1: DS A #3 | Tue T2: DS B #3
-    //   Wed T1: Tech Donations #1 | Wed T2: Tech Donations #2
-    //   Thu T1: VS #1 | Thu T2: VS #2
-    //   Fri T1: VS #3 | Fri T2: VS #4
-    //   (plus reserve VS #5 for Sat T1)
-    const tueC1 = dsACur.next();
-    const tueC2 = dsBCur.next();
-    const wedC1 = donCur.next();
-    const wedC2 = donCur.next();
-    const wedC1Lbl = wedC1.label.replace(/^Donations/, "Tech Donations");
-    const wedC2Lbl = wedC2.label.replace(/^Donations/, "Tech Donations");
-
+    // --- PASS 1: ALL 14 FIXED CONDUCTORS FIRST ---
+    const sunC1 = dsACur.next(); // DS A #1
+    const sunC2 = dsBCur.next(); // DS B #1
+    const monC1 = dsACur.next(); // DS A #2
+    const monC2 = dsBCur.next(); // DS B #2
+    const tueC1 = dsACur.next(); // DS A #3
+    const tueC2 = dsBCur.next(); // DS B #3
+    const wedC1 = donCur.next(); // Donations #1
+    const wedC2 = donCur.next(); // Donations #2
     const vsTop5 = vsCur.peekMany(5); // VS #1..#5
     const satVs5 = vsTop5[4] || { mem: null, label: "VS #5 (unfilled)" };
 
-    // Ranked VIP pool across Tue–Fri: 4 Donations VIPs (#3..#6) + 4 VS VIPs (#6..#9)
-    const tueWedVips = donCur.peekMany(4); // home block: Tue–Wed (rows 0..3)
-    const thuFriVips = vsCur.peekMany(4);  // home block: Thu–Fri (rows 4..7)
+    // Saturday T2 Conductor: Alliance Leader (R5) — reserved in Pass 1 before VIPs!
+    let satR5 = null;
+    if (canUse(activeR5)) {
+      satR5 = markUsed(activeR5);
+    } else if (activeR5) {
+      const alt = activeR4s.find((m) => canUse(m));
+      satR5 = alt ? markUsed(alt) : activeR5;
+    }
 
-    const tueFriConductors = [
+    // --- PASS 2: ALL 10 RANKED VIPs (Donations #3..#8 + VS #6..#9, cascading on >2 trains!) ---
+    const monWedVips = donCur.peekMany(6); // home block: Mon–Wed (rows 0..5 -> Donations #3..#8)
+    const thuFriVips = vsCur.peekMany(4);  // home block: Thu–Fri (rows 6..9 -> VS #6..#9)
+
+    const monFriConductors = [
+      { mem: monC1.mem, label: monC1.label },
+      { mem: monC2.mem, label: monC2.label },
       { mem: tueC1.mem, label: tueC1.label },
       { mem: tueC2.mem, label: tueC2.label },
-      { mem: wedC1.mem, label: wedC1Lbl },
-      { mem: wedC2.mem, label: wedC2Lbl },
+      { mem: wedC1.mem, label: wedC1.label },
+      { mem: wedC2.mem, label: wedC2.label },
       vsTop5[0] || { mem: null, label: "VS #1 (unfilled)" },
       vsTop5[1] || { mem: null, label: "VS #2 (unfilled)" },
       vsTop5[2] || { mem: null, label: "VS #3 (unfilled)" },
       vsTop5[3] || { mem: null, label: "VS #4 (unfilled)" },
     ];
-    const tueFriVips = [
-      ...tueWedVips.map((v) => ({ ...v, homeBlock: 0 })),
+    const monFriVips = [
+      ...monWedVips.map((v) => ({ ...v, homeBlock: 0 })),
       ...thuFriVips.map((v) => ({ ...v, homeBlock: 1 })),
     ];
-    while (tueFriVips.length < 8) {
-      tueFriVips.push({ mem: null, label: "VIP (unfilled)", homeBlock: tueFriVips.length < 4 ? 0 : 1 });
+    while (monFriVips.length < 10) {
+      monFriVips.push({ mem: null, label: "VIP (unfilled)", homeBlock: monFriVips.length < 6 ? 0 : 1 });
     }
 
-    // Exact 8x8 global min-ΔTZ matching across Tue–Fri!
-    // Small +0.4h tie-breaker keeps VIPs in their natural block (Tue–Wed vs Thu–Fri)
+    // Exact 10x10 global min-ΔTZ matching across Mon–Fri (Conductors stay fixed; only VIPs permute!)
+    // Small +0.4h cross-block penalty keeps Donations VIPs in Mon–Wed & VS VIPs in Thu–Fri
     // unless a cross-day swap genuinely improves timezone alignment!
-    const tueFriSlotDays = ["Tue T1", "Tue T2", "Wed T1", "Wed T2", "Thu T1", "Thu T2", "Fri T1", "Fri T2"];
-    const tueFriDefaultVips = ["Donations #3", "Donations #4", "Donations #5", "Donations #6", "VS #6", "VS #7", "VS #8", "VS #9"];
-    const tueFriMatches = optimalBipartiteMatch(
-      tueFriConductors.map((x) => x.mem),
-      tueFriVips.map((x) => x.mem),
+    const monFriSlotDays = [
+      "Mon T1", "Mon T2", "Tue T1", "Tue T2", "Wed T1", "Wed T2",
+      "Thu T1", "Thu T2", "Fri T1", "Fri T2",
+    ];
+    const monFriDefaultVips = [
+      "Donations #3", "Donations #4", "Donations #5", "Donations #6", "Donations #7", "Donations #8",
+      "VS #6", "VS #7", "VS #8", "VS #9",
+    ];
+    const monFriMatches = optimalBipartiteMatch(
+      monFriConductors.map((x) => x.mem),
+      monFriVips.map((x) => x.mem),
       (i, j) => {
-        const condBlock = i < 4 ? 0 : 1;
-        const vipBlock = tueFriVips[j] ? tueFriVips[j].homeBlock : condBlock;
+        const condBlock = i < 6 ? 0 : 1;
+        const vipBlock = monFriVips[j] ? monFriVips[j].homeBlock : condBlock;
         return condBlock === vipBlock ? (i === j ? 0 : 0.05) : 0.4;
       }
     );
-    const tueFriPairs = tueFriConductors.map((cObj, i) => {
-      const m = tueFriMatches[i];
+    const monFriPairs = monFriConductors.map((cObj, i) => {
+      const m = monFriMatches[i];
       const rIdx = m ? m.rightIdx : i;
-      const vObj = tueFriVips[rIdx] || { mem: null, label: "VIP (unfilled)" };
+      const vObj = monFriVips[rIdx] || { mem: null, label: "VIP (unfilled)" };
       const tzShuffleNote = rIdx !== i
-        ? `TZ-Swapped (default: ${tueFriDefaultVips[i]} · from ${tueFriSlotDays[rIdx]})`
+        ? `TZ-Swapped (default: ${monFriDefaultVips[i]} · from ${monFriSlotDays[rIdx]})`
         : "";
       return { conductor: cObj.mem, cCriteria: cObj.label, vip: vObj.mem, vCriteria: vObj.label, tzShuffleNote };
     });
 
-    // Saturday T2 Conductor: Alliance Leader (R5)
-    let satR5 = null;
-    if (canUse(activeR5)) {
-      satR5 = markUsed(activeR5);
-    } else if (activeR5) {
-      // Fallback to top eligible R4 if R5 is on vacation/capped
-      const alt = activeR4s.find((m) => canUse(m));
-      satR5 = alt ? markUsed(alt) : activeR5;
-    }
-
-    // Now fill all 4 Randomizer VIP slots (TZ-matched to their Conductor, preferring 0-slot members!)
+    // --- PASS 3: ALL 4 RANDOMIZER VIP SLOTS (TZ-matched, preferring 0-slot members!) ---
     const dsAPool = lb.dsARanked.length ? lb.dsARanked.map((x) => x.mem) : activeR3s;
     const dsBPool = lb.dsBRanked.length ? lb.dsBRanked.map((x) => x.mem) : activeR3s;
 
@@ -653,21 +677,21 @@ export function generateWeeklyTrainSchedule({
     slots.push(
       { dayOffset: 0, trainNum: 1, conductor: sunC1.mem, cCriteria: sunC1.label, vip: sunV1, vCriteria: "DS A Randomizer", isRandomV: true },
       { dayOffset: 0, trainNum: 2, conductor: sunC2.mem, cCriteria: sunC2.label, vip: sunV2, vCriteria: "DS B Randomizer", isRandomV: true },
-      { dayOffset: 1, trainNum: 1, conductor: monC1.mem, cCriteria: monC1.label, vip: monV1.mem, vCriteria: monV1.label },
-      { dayOffset: 1, trainNum: 2, conductor: monC2.mem, cCriteria: monC2.label, vip: monV2.mem, vCriteria: monV2.label },
-      { dayOffset: 2, trainNum: 1, ...tueFriPairs[0] },
-      { dayOffset: 2, trainNum: 2, ...tueFriPairs[1] },
-      { dayOffset: 3, trainNum: 1, ...tueFriPairs[2] },
-      { dayOffset: 3, trainNum: 2, ...tueFriPairs[3] },
-      { dayOffset: 4, trainNum: 1, ...tueFriPairs[4] },
-      { dayOffset: 4, trainNum: 2, ...tueFriPairs[5] },
-      { dayOffset: 5, trainNum: 1, ...tueFriPairs[6] },
-      { dayOffset: 5, trainNum: 2, ...tueFriPairs[7] },
+      { dayOffset: 1, trainNum: 1, ...monFriPairs[0] },
+      { dayOffset: 1, trainNum: 2, ...monFriPairs[1] },
+      { dayOffset: 2, trainNum: 1, ...monFriPairs[2] },
+      { dayOffset: 2, trainNum: 2, ...monFriPairs[3] },
+      { dayOffset: 3, trainNum: 1, ...monFriPairs[4] },
+      { dayOffset: 3, trainNum: 2, ...monFriPairs[5] },
+      { dayOffset: 4, trainNum: 1, ...monFriPairs[6] },
+      { dayOffset: 4, trainNum: 2, ...monFriPairs[7] },
+      { dayOffset: 5, trainNum: 1, ...monFriPairs[8] },
+      { dayOffset: 5, trainNum: 2, ...monFriPairs[9] },
       { dayOffset: 6, trainNum: 1, conductor: satVs5.mem, cCriteria: satVs5.label, vip: satV1, vCriteria: "R3 Randomizer", isRandomV: true },
       { dayOffset: 6, trainNum: 2, conductor: satR5, cCriteria: "Alliance Leader (R5)", vip: satV2, vCriteria: "R4 Randomizer", isRandomV: true }
     );
   } else {
-    // ================= REST WEEK (14 TRAINS — Official RYsE Trains.xlsx Template) =================
+    // ================= REST WEEK (14 TRAINS — Official RYsE Schedule) =================
     // T1 (12:00 Server):
     //   Sun: DS A #1              / DS A Randomizer (TZ-matched)
     //   Mon: Alliance Leader (R5) / R4 #5  (R4 #5..#10 TZ-optimized across Mon–Sat T1)
@@ -685,12 +709,18 @@ export function generateWeeklyTrainSchedule({
     //   Thu: Donations #2         / Donations #4
     //   Fri: DS A #3              / R3 Randomizer (TZ-matched)
     //   Sat: DS B #3              / R3 Randomizer (TZ-matched)
+    //
+    // PRIORITY RULE (Max 2 trains/person):
+    //   PASS 1: Reserve ALL 13 fixed Conductors FIRST (Sun DS #1s, Leadership Mon–Fri T1,
+    //           and Mon–Sat T2 DS/Donations Conductors) so a VIP NEVER bumps a Conductor!
+    //   PASS 2: Fill ALL fixed/ranked VIPs (DS A/B #4, Donations #3/#4, R4 #5..#10),
+    //           cascading to the next eligible rank in line if someone already has 2 trains!
+    //   PASS 3: Fill ALL 5 Randomizers last.
 
-    // 1. Sunday Conductors: DS A #1, DS B #1
-    const sunC1 = dsACur.next();
-    const sunC2 = dsBCur.next();
+    // --- PASS 1: ALL 13 FIXED CONDUCTORS FIRST ---
+    const sunC1 = dsACur.next(); // Sun T1: DS A #1
+    const sunC2 = dsBCur.next(); // Sun T2: DS B #1
 
-    // 2. Mon–Fri T1 Leadership Conductors (R5 + 4 named officers)
     const usedOfficerIds = new Set();
     const resolveOfficer = (id) => {
       const m = id ? memberIndex.resolve(id, "") : null;
@@ -713,7 +743,21 @@ export function generateWeeklyTrainSchedule({
     const muse = resolveOfficer(officers.muse);
     const butler = resolveOfficer(officers.butler);
 
-    // 3. Remaining 6 active R4s -> R4 #5..#10 (fallback to top eligible R3 if <6 active R4s exist)
+    // T2 Performance Conductors (reserved BEFORE any VIPs!)
+    const dsA2 = dsACur.next(); // Mon T2: DS A #2
+    const dsB2 = dsBCur.next(); // Tue T2: DS B #2
+    const don1 = donCur.next(); // Wed T2: Donations #1
+    const don2 = donCur.next(); // Thu T2: Donations #2
+    const dsA3 = dsACur.next(); // Fri T2: DS A #3
+    const dsB3 = dsBCur.next(); // Sat T2: DS B #3
+
+    // --- PASS 2: ALL RANKED / R4 VIPs (cascading to next eligible if already at 2 trains!) ---
+    const dsA4 = dsACur.next(dsA2.mem?.id); // Mon T2 VIP: DS A #4 (or next eligible)
+    const dsB4 = dsBCur.next(dsB2.mem?.id); // Tue T2 VIP: DS B #4 (or next eligible)
+    const don3 = donCur.next();             // Wed T2 VIP: Donations #3 (or next eligible)
+    const don4 = donCur.next();             // Thu T2 VIP: Donations #4 (or next eligible)
+
+    // Remaining up to 6 active R4s -> Mon–Sat T1 VIPs (R4 #5..#10); skips any R4 already at 2 Conductor trains!
     const remainingR4s = [];
     for (const r4 of activeR4s) {
       if (remainingR4s.length >= 6) break;
@@ -726,20 +770,6 @@ export function generateWeeklyTrainSchedule({
       if (!canUse(r3)) continue;
       remainingR4s.push(markUsed(r3));
     }
-
-    // 4. T2 Performance Slots: DS A #2..#4, DS B #2..#4, Donations #1..#4
-    const dsA2 = dsACur.next();
-    const dsA3 = dsACur.next();
-    const dsA4 = dsACur.next(dsA2.mem?.id);
-
-    const dsB2 = dsBCur.next();
-    const dsB3 = dsBCur.next();
-    const dsB4 = dsBCur.next(dsB2.mem?.id);
-
-    const don1 = donCur.next();
-    const don2 = donCur.next();
-    const don3 = donCur.next();
-    const don4 = donCur.next();
 
     // TZ-optimize Donations #3/#4 pairing with Donations #1/#2 (keep #1/#3 & #2/#4 on ties)
     const donVips = [don3, don4];
@@ -754,8 +784,8 @@ export function generateWeeklyTrainSchedule({
     const wedDonShuffleNote = donSwapped ? "TZ-Swapped (default: Donations #3 · from Thu T2)" : "";
     const thuDonShuffleNote = donSwapped ? "TZ-Swapped (default: Donations #4 · from Wed T2)" : "";
 
-    // 5. TZ-optimize which 5 of R4 #5..#10 pair with [R5, Warlord, Recruiter, Muse, Butler] on Mon–Fri T1,
-    //    putting the 6th R4 on Sat T1 (paired with a TZ-matched R3 Randomizer Conductor)
+    // TZ-optimize which 5 of R4 #5..#10 pair with [R5, Warlord, Recruiter, Muse, Butler] on Mon–Fri T1,
+    // putting the 6th R4 on Sat T1 (paired with a TZ-matched R3 Randomizer Conductor)
     const leaders5 = [
       { mem: r5Lead, label: "Alliance Leader (R5)" },
       { mem: warlord, label: "Warlord (R4)" },
@@ -817,7 +847,7 @@ export function generateWeeklyTrainSchedule({
       ? `TZ-Swapped (R4 moved from ${r4SlotDays[bestSatOrigIdx]} for TZ)`
       : "";
 
-    // 6. Fill all 5 Randomizer slots AFTER fixed slots are reserved (0-slot preference & 2x/week cap!)
+    // --- PASS 3: ALL 5 RANDOMIZER SLOTS (0-slot preference & max 2x/week cap!) ---
     const dsAPool = lb.dsARanked.length ? lb.dsARanked.map((x) => x.mem) : activeR3s;
     const dsBPool = lb.dsBRanked.length ? lb.dsBRanked.map((x) => x.mem) : activeR3s;
 
